@@ -1,0 +1,73 @@
+{
+  "name": "SubMaster Pro - إدارة الاشتراكات والحسابات",
+  "short_name": "SubMaster",
+  "description": "النظام الاحترافي لإدارة ومتابعة الاشتراكات والحسابات المشتركة والعملاء",
+  "id": "/",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "display_override": ["standalone", "window-controls-overlay"],
+  "orientation": "portrait-primary",
+  "dir": "rtl",
+  "lang": "ar",
+  "background_color": "#06090f",
+  "theme_color": "#06090f",
+  "prefer_related_applications": false,
+  "categories": ["finance", "productivity", "utilities"],
+  "icons": [
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "/apple-touch-icon.png",
+      "sizes": "180x180",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "اشتراك جديد",
+      "short_name": "جديد",
+      "description": "تسجيل اشتراك جديد فوراً",
+      "url": "/?action=new-sub",
+      "icons": [{ "src": "/icon-192.png", "sizes": "192x192" }]
+    },
+    {
+      "name": "دليل العملاء",
+      "short_name": "العملاء",
+      "description": "استعراض وإدارة العملاء",
+      "url": "/?tab=customers",
+      "icons": [{ "src": "/icon-192.png", "sizes": "192x192" }]
+    },
+    {
+      "name": "خطط الاشتراكات",
+      "short_name": "الخطط",
+      "description": "استعراض الحسابات والخطط",
+      "url": "/?tab=services",
+      "icons": [{ "src": "/icon-192.png", "sizes": "192x192" }]
+    },
+    {
+      "name": "المركز المالي",
+      "short_name": "الرئيسية",
+      "description": "متابعة الأرباح والتحليلات",
+      "url": "/?tab=dashboard",
+      "icons": [{ "src": "/icon-192.png", "sizes": "192x192" }]
+    }
+  ]
+}
