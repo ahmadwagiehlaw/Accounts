@@ -18,6 +18,8 @@ import {
 import { useData } from '../context/DataContext';
 import { SearchableSelect } from './SearchableSelect';
 import { InfoTip } from './InfoTip';
+import { ModalSheet } from './ModalSheet';
+import { formatArabicDays } from '../utils/uiFormatters';
 import {
   DURATION_PRESETS,
   getPlanSeatPrice,
@@ -354,9 +356,15 @@ export const PlanMembersModal = ({ isOpen, onClose, plan, onViewCustomer }) => {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/90 select-none">
-      <div className="w-full max-w-3xl bg-[#0a0f1d] rounded-3xl border border-slate-700/80 shadow-2xl relative flex flex-col max-h-[92vh]">
-        <div className="h-1 rounded-t-3xl bg-gradient-to-r from-indigo-500 via-sky-500 to-emerald-500"></div>
+    <>
+      <ModalSheet
+        isOpen={isOpen && !!livePlan}
+        onClose={onClose}
+        maxWidthClass="max-w-3xl"
+        zIndexClass="z-[80]"
+      >
+        <div className="flex flex-col flex-1 min-h-0 overflow-hidden">
+          <div className="h-1 bg-gradient-to-r from-indigo-500 via-sky-500 to-emerald-500 shrink-0" />
 
         {/* Header */}
         <div className="p-4 border-b border-slate-800 flex items-center justify-between gap-2">
@@ -459,6 +467,8 @@ export const PlanMembersModal = ({ isOpen, onClose, plan, onViewCustomer }) => {
                 </button>
               );
             })}
+            {/* Explicit RTL scroll-end spacer so the last account pill never clips against the left modal edge */}
+            <span className="w-3 shrink-0" aria-hidden="true" />
           </div>
         )}
 
@@ -710,7 +720,7 @@ export const PlanMembersModal = ({ isOpen, onClose, plan, onViewCustomer }) => {
                             {acc.revenueAmount.toLocaleString()} ج.م
                           </span>
                           <span className={isExpired ? 'text-rose-400 font-bold' : 'text-slate-400'}>
-                            ({isExpired ? 'منتهي' : `متبقي ${acc.statusInfo.daysLeft}ي`})
+                            ({isExpired ? 'منتهي' : `متبقي ${formatArabicDays(acc.statusInfo.daysLeft)}`})
                           </span>
                         </div>
                       </div>
@@ -851,19 +861,26 @@ export const PlanMembersModal = ({ isOpen, onClose, plan, onViewCustomer }) => {
             })
           )}
         </div>
-      </div>
+        </div>
+      </ModalSheet>
 
-      {/* Edit / Add Member Sub-Modal */}
-      {editingAcc && (
-        <div className="fixed inset-0 z-60 flex items-center justify-center p-4 bg-black/90 select-none">
-          <div className="w-full max-w-md bg-[#0a0f1d] rounded-3xl p-5 border border-slate-700/80 space-y-3.5 shadow-2xl">
+      {/* Edit / Add Member Nested Sheet (z-[90]) */}
+      <ModalSheet
+        isOpen={!!editingAcc}
+        onClose={() => setEditingAcc(null)}
+        maxWidthClass="max-w-md"
+        zIndexClass="z-[90]"
+      >
+        {editingAcc && (
+          <div className="p-5 space-y-3.5 overflow-y-auto">
             <div className="flex items-center justify-between pb-2.5 border-b border-slate-800">
               <h3 className="text-sm font-black text-white">
                 {editingAcc.id ? 'تعديل اشتراك' : 'إضافة مشترك'}
               </h3>
               <button
+                type="button"
                 onClick={() => setEditingAcc(null)}
-                className="w-7 h-7 rounded-full bg-slate-800 text-slate-400 hover:text-white flex items-center justify-center cursor-pointer"
+                className="w-8 h-8 rounded-full bg-slate-800 text-slate-400 hover:text-white flex items-center justify-center cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -1021,23 +1038,23 @@ export const PlanMembersModal = ({ isOpen, onClose, plan, onViewCustomer }) => {
                 <button
                   type="button"
                   onClick={() => setEditingAcc(null)}
-                  className="px-4 py-1.5 rounded-xl bg-slate-800 text-slate-300 text-xs font-bold cursor-pointer"
+                  className="min-h-[40px] px-4 py-1.5 rounded-xl bg-slate-800 text-slate-300 text-xs font-bold cursor-pointer"
                 >
                   إلغاء
                 </button>
                 <button
                   type="submit"
                   disabled={isSaving}
-                  className="px-5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black cursor-pointer disabled:opacity-50"
+                  className="min-h-[40px] px-5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black cursor-pointer disabled:opacity-50"
                 >
                   {isSaving ? '...' : 'حفظ'}
                 </button>
               </div>
             </form>
           </div>
-        </div>
-      )}
-    </div>
+        )}
+      </ModalSheet>
+    </>
   );
 };
 

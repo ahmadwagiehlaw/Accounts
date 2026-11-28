@@ -17,6 +17,7 @@ import {
 import { useData } from '../context/DataContext';
 import { SearchableSelect } from './SearchableSelect';
 import { LookupSelector } from './LookupSelector';
+import { ModalSheet } from './ModalSheet';
 import { DURATION_PRESETS, getPlanSeatPrice, getPlanExpiryInfo, getPlanPriceLabel, getAccountStatus } from '../services/financials';
 
 export const QuickCreateModal = ({ 
@@ -374,18 +375,16 @@ export const QuickCreateModal = ({
     }
   };
 
-  if (!isOpen) return null;
-
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-black/90 select-none animate-in">
-      <div 
-        className="fixed inset-0 -z-10" 
-        onClick={onClose} 
-      />
-
-      <div className="w-full max-w-lg bg-[#0a0f1d] border border-slate-700/80 rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[92vh]">
+    <ModalSheet
+      isOpen={isOpen}
+      onClose={onClose}
+      maxWidthClass="max-w-lg"
+      zIndexClass="z-[85]"
+    >
+      <div className="flex flex-col flex-1 min-h-0 overflow-hidden">
         {/* Top Header & iOS-Style Segmented Tabs */}
-        <div className="p-4 sm:p-5 border-b border-slate-800/80 bg-slate-900/70 space-y-3">
+        <div className="p-4 sm:p-5 border-b border-slate-800/80 bg-slate-900/70 space-y-3 shrink-0">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
               <span className="w-7 h-7 rounded-xl bg-indigo-600/20 text-indigo-400 border border-indigo-500/30 flex items-center justify-center text-xs font-black shadow-inner">
@@ -906,7 +905,7 @@ export const QuickCreateModal = ({
           )}
         </div>
       </div>
-    </div>
+    </ModalSheet>
   );
 };
 

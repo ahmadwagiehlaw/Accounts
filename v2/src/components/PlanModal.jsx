@@ -3,6 +3,7 @@ import { X, Check, Layers, DollarSign, Eye, EyeOff, Clock, TrendingUp, RotateCcw
 import { useData } from '../context/DataContext';
 import { SearchableSelect } from './SearchableSelect';
 import { InfoTip } from './InfoTip';
+import { ModalSheet } from './ModalSheet';
 import { resolvePlatformInfo } from '../services/financials';
 
 export const PlanModal = ({ isOpen, onClose, editingPlan = null, templatePlan = null }) => {
@@ -315,16 +316,19 @@ export const PlanModal = ({ isOpen, onClose, editingPlan = null, templatePlan = 
     }
   };
 
-  if (!isOpen) return null;
-
   const numericCost = parseFloat(formData.activeCostInput || 0);
   const platPreview = resolvePlatformInfo({ platformId: formData.platformId, name: formData.name }, platforms);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/90 select-none overflow-y-auto">
-      <div className="w-full max-w-xl bg-[#0a0f1d] rounded-3xl border border-slate-700/80 shadow-2xl relative overflow-hidden my-6">
+    <ModalSheet
+      isOpen={isOpen}
+      onClose={onClose}
+      maxWidthClass="max-w-xl"
+      zIndexClass="z-[85]"
+    >
+      <div className="flex flex-col flex-1 min-h-0 overflow-y-auto relative">
         {/* Glow Header Accent */}
-        <div className="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-indigo-500 via-purple-500 to-emerald-500"></div>
+        <div className="h-1 bg-gradient-to-r from-indigo-500 via-purple-500 to-emerald-500 shrink-0" />
 
         {/* Modal Header */}
         <div className="p-5 border-b border-slate-800/80 flex items-center justify-between">
@@ -828,6 +832,6 @@ export const PlanModal = ({ isOpen, onClose, editingPlan = null, templatePlan = 
           )}
         </form>
       </div>
-    </div>
+    </ModalSheet>
   );
 };

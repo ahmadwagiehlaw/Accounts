@@ -1,9 +1,7 @@
 import React, { useState, useMemo } from 'react';
-import { 
-  Coins, 
-  Receipt, 
-  CheckCircle2, 
-  Clock, 
+import {
+  CheckCircle2,
+  Clock,
   Sparkles,
   PieChart,
   BarChart3,
@@ -12,38 +10,36 @@ import {
   Activity,
   History,
   MessageCircle,
-  AlertTriangle,
-  Award,
-  ArrowUpRight,
-  TrendingUp,
-  TrendingDown
+  Award
 } from 'lucide-react';
 import { useData } from '../context/DataContext';
-import { 
-  calculatePortfolioFinancials, 
-  calculatePlanCostDetails,
-  getPlanCostAtDate,
-  getPlanCost,
-  getPlanExpiryInfo
+import {
+  calculatePortfolioFinancials,
+  getPlanCost
 } from '../services/financials';
 import { DonutChart } from './DonutChart';
+import { MonthlyTrendChart, MiniSparkline } from './MonthlyTrendChart';
+import { PlatformIcon } from './PlatformIcon';
+import { InfoTip } from './InfoTip';
+import { formatArabicDays, buildMonthlyFinancialSeries } from '../utils/uiFormatters';
 
 export const DashboardView = ({ onViewCustomer, onViewPlan }) => {
-  const { 
-    plans = [], 
-    accounts = [], 
-    customers = [], 
-    platforms = [], 
+  const {
+    plans = [],
+    accounts = [],
+    customers = [],
+    platforms = [],
     getAccountStatus,
-    getAccountRevenue 
+    getAccountRevenue
   } = useData();
 
   const [dashboardMode, setDashboardMode] = useState('active'); // 'active' | 'cumulative'
   const [accountingBasis, setAccountingBasis] = useState('cash'); // 'cash' | 'accrual' | 'projected'
   const [activeTab, setActiveTab] = useState('platforms'); // 'platforms' | 'health' | 'recent'
   const [highlightedPlatform, setHighlightedPlatform] = useState(null);
+  const [hoveredPlatform, setHoveredPlatform] = useState(null);
 
-  // Single Source of Truth from unified financial engine (matches ServicesView 100%)
+  // 1. Unified Financial Engine (100% Untouched Formulas)
   const {
     totalRevenue,
     totalCost,
@@ -69,54 +65,89 @@ export const DashboardView = ({ onViewCustomer, onViewPlan }) => {
     [accounts, plans, platforms, dashboardMode, accountingBasis]
   );
 
-  const maxPlatformRev = Math.max(...platformFinancials.map(p => Math.max(p.revenue, p.cost)), 1);
+  // 2. Read-only 12-month trend series for Bento Sparklines & Full-Width Interactive SVG Chart
+  const monthlySeries = useMemo(
+    () => buildMonthlyFinancialSeries(accounts, plans, 12),
+    [accounts, plans]
+  );
+
+  const recent6Months = useMemo(() => monthlySeries.slice(-6), [monthlySeries]);
+
+  const sparklines = useMemo(() => ({
+    profit: recent6Months.map((m) => m.netProfit),
+    revenue: recent6Months.map((m) => m.revenue),
+    cost: recent6Months.map((m) => m.cost),
+    seats: recent6Months.map((m) => m.activeSeats)
+  }), [recent6Months]);
+
+  const maxPlatformRev = Math.max(...platformFinancials.map((p) => Math.max(p.revenue, p.cost)), 1);
   const activePercent = totalSeats > 0 ? Math.round((activeSeats / totalSeats) * 100) : 0;
   const expiredPercent = totalSeats > 0 ? Math.round((expiredSeats / totalSeats) * 100) : 0;
-  
   const avgRevenuePerSeat = displayedSeatsCount > 0 ? Math.round(totalRevenue / displayedSeatsCount) : 0;
 
-  const uncoveredPlatforms = platformFinancials.filter(p => p.cost > 0 && p.netProfit < 0);
+  const uncoveredPlatforms = platformFinancials.filter((p) => p.cost > 0 && p.netProfit < 0);
   const coverageRatio = totalCost > 0 ? Math.round((totalRevenue / totalCost) * 100) : 100;
   const roi = totalCost > 0 ? Math.round((netProfit / totalCost) * 100) : 0;
 
+  // Dynamic Basis Labels
+  const revenueCardTitle =
+    accountingBasis === 'accrual'
+      ? 'الإيرادات المستحقة'
+      : accountingBasis === 'projected'
+      ? 'الإيرادات المتوقعة'
+      : 'الإيرادات المحصلة';
+
+  const costCardTitle =
+    accountingBasis === 'accrual'
+      ? 'التكاليف المستحقة'
+      : accountingBasis === 'projected'
+      ? 'التكاليف الملتزم بها'
+      : 'التكاليف المدفوعة';
+
+  const directoryTotalCount = Math.max(customers.length, uniqueCustomersCount);
+  const inactiveCustomersCount = Math.max(0, directoryTotalCount - uniqueActiveCustomersCount);
+
   return (
-    <div className="space-y-4 max-w-7xl mx-auto pb-10">
-      {/* 1. Perspective Switcher & Accounting Basis Selector */}
+    <div className="space-y-4 max-w-7xl mx-auto">
+      {/* 1. Scope & Accounting Basis Controls */}
       <div className="flex flex-col lg:flex-row justify-between items-stretch lg:items-center gap-2">
         <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
-          {/* Scope Switcher: Active vs Comprehensive */}
-          <div className="flex items-center p-1 bg-slate-900/90 rounded-2xl border border-slate-800 text-xs font-bold shadow-inner">
+          {/* Active vs Comprehensive */}
+          <div className="flex items-center p-1 bg-slate-900/90 rounded-2xl border border-slate-800 text-xs font-bold">
             <button
+              type="button"
               onClick={() => setDashboardMode('active')}
-              className={`flex-1 sm:flex-none px-3 py-1.5 rounded-xl transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
+              className={`flex-1 sm:flex-none min-h-[38px] px-3 py-1.5 rounded-xl transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
                 dashboardMode === 'active'
-                  ? 'bg-gradient-to-r from-emerald-600 to-teal-600 text-white shadow-md font-black'
+                  ? 'bg-emerald-600 text-white shadow-sm font-black'
                   : 'text-slate-400 hover:text-white'
               }`}
             >
               <Activity className="w-3.5 h-3.5 shrink-0" />
-              <span>النشط ({activeSeats})</span>
+              <span className="tabular-nums">النشط ({activeSeats})</span>
             </button>
 
             <button
+              type="button"
               onClick={() => setDashboardMode('cumulative')}
-              className={`flex-1 sm:flex-none px-3 py-1.5 rounded-xl transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
+              className={`flex-1 sm:flex-none min-h-[38px] px-3 py-1.5 rounded-xl transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
                 dashboardMode === 'cumulative'
-                  ? 'bg-gradient-to-r from-indigo-600 to-purple-600 text-white shadow-md font-black'
+                  ? 'bg-indigo-600 text-white shadow-sm font-black'
                   : 'text-slate-400 hover:text-white'
               }`}
             >
               <History className="w-3.5 h-3.5 shrink-0" />
-              <span>الشامل ({totalSeats})</span>
+              <span className="tabular-nums">الشامل ({totalSeats})</span>
             </button>
           </div>
 
-          {/* Accounting Basis Switcher: Cash Flow | Accrual P&L | Projected Cycle */}
-          <div className="flex items-center p-1 bg-slate-900/90 rounded-2xl border border-slate-800 text-[11px] font-bold shadow-inner">
+          {/* Cash | Accrual | Projected */}
+          <div className="flex items-center p-1 bg-slate-900/90 rounded-2xl border border-slate-800 text-[11px] font-bold">
             <button
+              type="button"
               onClick={() => setAccountingBasis('cash')}
               title="التدفق النقدي الفعلي: المحصل نقداً - المدفوع فعلياً للمزود حتى اليوم"
-              className={`flex-1 sm:flex-none px-2.5 py-1.5 rounded-xl transition-all cursor-pointer ${
+              className={`flex-1 sm:flex-none min-h-[38px] px-2.5 py-1.5 rounded-xl transition-all cursor-pointer tabular-nums ${
                 accountingBasis === 'cash'
                   ? 'bg-indigo-600 text-white shadow-sm font-black'
                   : 'text-slate-400 hover:text-white'
@@ -125,9 +156,10 @@ export const DashboardView = ({ onViewCustomer, onViewPlan }) => {
               نقدي ({cashFlow.netCashFlow >= 0 ? '+' : ''}{cashFlow.netCashFlow.toLocaleString()})
             </button>
             <button
+              type="button"
               onClick={() => setAccountingBasis('accrual')}
-              title="الربح المستحق (Accrual P&L): الإيراد المكتسب زمنياً - التكلفة المستحقة حتى اليوم"
-              className={`flex-1 sm:flex-none px-2.5 py-1.5 rounded-xl transition-all cursor-pointer ${
+              title="الربح المستحق: الإيراد المكتسب زمنياً - التكلفة المستحقة حتى اليوم"
+              className={`flex-1 sm:flex-none min-h-[38px] px-2.5 py-1.5 rounded-xl transition-all cursor-pointer tabular-nums ${
                 accountingBasis === 'accrual'
                   ? 'bg-indigo-600 text-white shadow-sm font-black'
                   : 'text-slate-400 hover:text-white'
@@ -136,9 +168,10 @@ export const DashboardView = ({ onViewCustomer, onViewPlan }) => {
               مستحق ({accrual.netAccruedProfit >= 0 ? '+' : ''}{accrual.netAccruedProfit.toLocaleString()})
             </button>
             <button
+              type="button"
               onClick={() => setAccountingBasis('projected')}
-              title="الربح المتوقع بنهاية الدورة: قيمة العقود - كامل التزامات المزود لتغطيتها"
-              className={`flex-1 sm:flex-none px-2.5 py-1.5 rounded-xl transition-all cursor-pointer ${
+              title="الربح المتوقع بنهاية العقود: إجمالي العقود - كامل التزامات المزود لتغطيتها"
+              className={`flex-1 sm:flex-none min-h-[38px] px-2.5 py-1.5 rounded-xl transition-all cursor-pointer tabular-nums ${
                 accountingBasis === 'projected'
                   ? 'bg-indigo-600 text-white shadow-sm font-black'
                   : 'text-slate-400 hover:text-white'
@@ -149,293 +182,300 @@ export const DashboardView = ({ onViewCustomer, onViewPlan }) => {
           </div>
         </div>
 
-        <div className="flex items-center gap-2 text-xs text-slate-500 font-sans justify-end">
-          <span className="flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 text-[10px] font-bold">
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
-            LIVE
+        {/* Calm Live Status Pill */}
+        <div className="hidden sm:flex items-center gap-2 text-xs text-slate-400 font-sans justify-end">
+          <span className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-900 border border-slate-800 text-slate-300 text-[10px] font-bold">
+            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+            <span>محدث لحظياً</span>
           </span>
           <span>{new Date().toLocaleDateString('ar-EG', { month: 'short', day: 'numeric', year: 'numeric' })}</span>
         </div>
       </div>
 
-      {/* 2. Urgent Attention Strip (Only shown when action is needed) */}
+      {/* 2. Unified Calm Priority Radar (Replaces competing loud alert bars) */}
       {(uncoveredPlatforms.length > 0 || expiringSoonAccounts.length > 0) && (
-        <div className="flex flex-col sm:flex-row gap-2">
-          {uncoveredPlatforms.length > 0 && (
-            <button
-              onClick={() => {
-                setActiveTab('platforms');
-                const targetName = uncoveredPlatforms[0]?.name;
-                if (targetName) {
-                  setHighlightedPlatform(targetName);
-                  setTimeout(() => {
-                    const el = document.getElementById(`platform-card-${targetName}`);
-                    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-                  }, 60);
-                  setTimeout(() => setHighlightedPlatform(null), 3500);
-                }
-              }}
-              className="flex-1 px-3.5 py-2 rounded-xl bg-rose-500/10 border border-rose-500/25 text-rose-300 text-xs font-bold flex items-center justify-between cursor-pointer group hover:bg-rose-500/15 transition-colors"
-            >
-              <div className="flex items-center gap-2">
-                <AlertTriangle className="w-4 h-4 shrink-0 text-rose-400" />
-                <span>عجز تغطية في: {uncoveredPlatforms.map(p => p.name).join('، ')}</span>
-              </div>
-              <span className="text-[10px] font-sans font-bold bg-rose-950/80 px-2 py-0.5 rounded border border-rose-500/30">
-                مراجعة
-              </span>
-            </button>
-          )}
-          {expiringSoonAccounts.length > 0 && (
-            <button
-              onClick={() => setActiveTab('health')}
-              className="flex-1 px-3.5 py-2 rounded-xl bg-amber-500/10 border border-amber-500/25 text-amber-300 text-xs font-bold flex items-center justify-between cursor-pointer group hover:bg-amber-500/15 transition-colors"
-            >
-              <div className="flex items-center gap-2">
-                <Clock className="w-4 h-4 shrink-0 text-amber-400" />
-                <span>{expiringSoonAccounts.length} عقود تشارف على الانتهاء</span>
-              </div>
-              <span className="text-[10px] font-sans font-bold bg-amber-950/80 px-2 py-0.5 rounded border border-amber-500/30">
-                تجديد
-              </span>
-            </button>
-          )}
+        <div className="glass-panel px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="flex items-center gap-2 text-slate-300 font-bold">
+            <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse shrink-0" />
+            <span className="text-[11px] text-slate-400">رادار الأولويات:</span>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {uncoveredPlatforms.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab('platforms');
+                  const targetName = uncoveredPlatforms[0]?.name;
+                  if (targetName) {
+                    setHighlightedPlatform(targetName);
+                    setTimeout(() => {
+                      const el = document.getElementById(`platform-card-${targetName}`);
+                      if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                    }, 60);
+                    setTimeout(() => setHighlightedPlatform(null), 3200);
+                  }
+                }}
+                className="min-h-[34px] px-3 py-1 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/25 text-rose-300 text-[11px] font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
+              >
+                <span className="w-1.5 h-1.5 rounded-full bg-rose-400" />
+                <span>عجز تغطية: {uncoveredPlatforms.map((p) => p.name).join('، ')}</span>
+              </button>
+            )}
+
+            {expiringSoonAccounts.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setActiveTab('health')}
+                className="min-h-[34px] px-3 py-1 rounded-xl bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/25 text-amber-300 text-[11px] font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
+              >
+                <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
+                <span>{expiringSoonAccounts.length} عقود قريبة التجديد</span>
+              </button>
+            )}
+          </div>
         </div>
       )}
 
-      {/* 3. Executive KPI Cards (High Contrast, Zero Wordy Fluff) */}
+      {/* 3. Adaptive Bento KPI Strip (2x2 Compact on Mobile, 4 Columns on Desktop + Larger Crisp Typography) */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        {/* Net Profit */}
-        <div className="kpi-card relative overflow-hidden group hover:border-emerald-500/40 transition-all flex flex-col justify-between h-32">
-          <div>
-            <div className="flex items-center justify-between mb-1">
-              <span className="text-xs font-bold text-slate-400">صافي الأرباح</span>
-              <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border font-sans ${
-                netProfit >= 0 
-                  ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20' 
-                  : 'bg-rose-500/10 text-rose-400 border-rose-500/20'
-              }`}>
-                {netProfit >= 0 ? `+${profitMargin}%` : `${profitMargin}%`}
-              </span>
+        {/* Card 1: Net Profit */}
+        <div className="kpi-card flex flex-col justify-between min-h-[132px]">
+          <div className="flex items-center justify-between gap-1">
+            <span className="text-xs sm:text-sm font-bold text-slate-300 truncate">صافي الأرباح</span>
+            <span className={`text-xs font-bold px-2 py-0.5 rounded-full font-sans tabular-nums ${
+              netProfit >= 0 ? 'bg-emerald-500/15 text-emerald-400' : 'bg-rose-500/15 text-rose-400'
+            }`}>
+              {netProfit >= 0 ? `+${profitMargin}%` : `${profitMargin}%`}
+            </span>
+          </div>
+
+          <div className="flex items-end justify-between gap-2 my-1.5">
+            <div className={`text-2xl sm:text-3xl font-black font-sans tabular-nums tracking-tight leading-none ${
+              netProfit >= 0 ? 'text-emerald-400' : 'text-rose-400'
+            }`}>
+              {netProfit.toLocaleString()}
+              <span className="text-xs font-bold font-cairo text-slate-400 mr-1">ج.م</span>
             </div>
-            <div className={`text-2xl sm:text-3xl font-black font-sans tracking-tight ${netProfit >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
-              {netProfit.toLocaleString()} <span className="text-xs font-bold font-cairo text-slate-500">ج.م</span>
+            <div className="hidden sm:block">
+              <MiniSparkline values={sparklines.profit} color={netProfit >= 0 ? '#10b981' : '#f43f5e'} idSuffix="profit" />
             </div>
           </div>
-          <div className="text-[10px] text-slate-400 flex items-center justify-between pt-1.5 border-t border-slate-800/60 font-sans">
-            <span>عائد الاستثمار (ROI):</span>
+
+          <div className="text-xs text-slate-400 flex items-center justify-between pt-2 border-t border-slate-800/70 font-sans tabular-nums">
+            <span className="font-cairo">عائد التكلفة (ROI)</span>
             <strong className={roi >= 0 ? 'text-emerald-400' : 'text-rose-400'}>%{roi}</strong>
           </div>
         </div>
 
-        {/* Total Revenue */}
-        <div className="kpi-card relative overflow-hidden group hover:border-indigo-500/40 transition-all flex flex-col justify-between h-32">
-          <div>
-            <div className="flex items-center justify-between mb-1">
-              <span className="text-xs font-bold text-slate-400">الإيرادات المحصلة</span>
-              <Coins className="w-3.5 h-3.5 text-indigo-400" />
+        {/* Card 2: Dynamic Revenue */}
+        <div className="kpi-card flex flex-col justify-between min-h-[132px]">
+          <div className="flex items-center justify-between gap-1">
+            <span className="text-xs sm:text-sm font-bold text-slate-300 truncate">{revenueCardTitle}</span>
+            <span className="w-2.5 h-2.5 rounded-full bg-indigo-400 shrink-0" />
+          </div>
+
+          <div className="flex items-end justify-between gap-2 my-1.5">
+            <div className="text-2xl sm:text-3xl font-black font-sans tabular-nums text-white tracking-tight leading-none">
+              {totalRevenue.toLocaleString()}
+              <span className="text-xs font-bold font-cairo text-slate-400 mr-1">ج.م</span>
             </div>
-            <div className="text-2xl sm:text-3xl font-black font-sans text-white tracking-tight">
-              {totalRevenue.toLocaleString()} <span className="text-xs font-bold font-cairo text-slate-500">ج.م</span>
+            <div className="hidden sm:block">
+              <MiniSparkline values={sparklines.revenue} color="#6366f1" idSuffix="rev" />
             </div>
           </div>
-          <div className="text-[10px] text-slate-400 flex items-center justify-between pt-1.5 border-t border-slate-800/60 font-sans">
-            <span>متوسط المقعد (ARPU):</span>
+
+          <div className="text-xs text-slate-400 flex items-center justify-between pt-2 border-t border-slate-800/70 font-sans tabular-nums">
+            <span className="font-cairo">متوسط المقعد</span>
             <strong className="text-slate-200">{avgRevenuePerSeat.toLocaleString()} ج.م</strong>
           </div>
         </div>
 
-        {/* Operating Costs */}
-        <div className="kpi-card relative overflow-hidden group hover:border-amber-500/40 transition-all flex flex-col justify-between h-32">
-          <div>
-            <div className="flex items-center justify-between mb-1">
-              <span className="text-xs font-bold text-slate-400">التكاليف التشغيلية</span>
-              <Receipt className="w-3.5 h-3.5 text-amber-400" />
+        {/* Card 3: Dynamic Costs */}
+        <div className="kpi-card flex flex-col justify-between min-h-[132px]">
+          <div className="flex items-center justify-between gap-1">
+            <span className="text-xs sm:text-sm font-bold text-slate-300 truncate">{costCardTitle}</span>
+            <span className="w-2.5 h-2.5 rounded-full bg-amber-400 shrink-0" />
+          </div>
+
+          <div className="flex items-end justify-between gap-2 my-1.5">
+            <div className="text-2xl sm:text-3xl font-black font-sans tabular-nums text-amber-300 tracking-tight leading-none">
+              {totalCost.toLocaleString()}
+              <span className="text-xs font-bold font-cairo text-slate-400 mr-1">ج.م</span>
             </div>
-            <div className="text-2xl sm:text-3xl font-black font-sans text-amber-400 tracking-tight">
-              {totalCost.toLocaleString()} <span className="text-xs font-bold font-cairo text-slate-500">ج.م</span>
+            <div className="hidden sm:block">
+              <MiniSparkline values={sparklines.cost} color="#fbbf24" idSuffix="cost" />
             </div>
           </div>
-          <div className="text-[10px] text-slate-400 flex items-center justify-between pt-1.5 border-t border-slate-800/60 font-sans">
-            <span>نسبة التغطية:</span>
+
+          <div className="text-xs text-slate-400 flex items-center justify-between pt-2 border-t border-slate-800/70 font-sans tabular-nums">
+            <span className="font-cairo">تغطية التكاليف</span>
             <strong className={coverageRatio >= 100 ? 'text-emerald-400' : 'text-amber-400'}>%{coverageRatio}</strong>
           </div>
         </div>
 
-        {/* Total Seats & Customers */}
-        <div className="kpi-card relative overflow-hidden group hover:border-sky-500/40 transition-all flex flex-col justify-between h-32">
-          <div>
-            <div className="flex items-center justify-between mb-1">
-              <span className="text-xs font-bold text-slate-400">المقاعد المحجوزة</span>
-              <Layers className="w-3.5 h-3.5 text-sky-400" />
+        {/* Card 4: Seats & Active vs Directory Customers Tooltip */}
+        <div className="kpi-card flex flex-col justify-between min-h-[132px]">
+          <div className="flex items-center justify-between gap-1">
+            <span className="text-xs sm:text-sm font-bold text-slate-300 truncate">المقاعد والعملاء</span>
+            <InfoTip
+              text={`أصحاب مقاعد نشطة حالياً: ${uniqueActiveCustomersCount} عميل • إجمالي المسجلين في الدليل: ${directoryTotalCount} عميل (${inactiveCustomersCount} انتهت عقودهم أو بدون عقد نشط).`}
+            />
+          </div>
+
+          <div className="flex items-end justify-between gap-2 my-1.5">
+            <div className="text-2xl sm:text-3xl font-black font-sans tabular-nums text-white tracking-tight leading-none">
+              {dashboardMode === 'active' ? activeSeats : totalSeats}
+              <span className="text-xs font-bold font-cairo text-slate-400 mr-1">مقعد</span>
             </div>
-            <div className="flex items-baseline justify-between">
-              <div className="text-2xl sm:text-3xl font-black font-sans text-white tracking-tight">
-                {totalSeats} <span className="text-xs font-bold font-cairo text-slate-500">مقعد</span>
-              </div>
-              <div className="text-[10px] font-sans font-bold flex items-center gap-1">
-                <span className="text-emerald-400">{activeSeats} نشط</span>
-                <span className="text-slate-600">/</span>
-                <span className="text-rose-400">{expiredSeats} منتهي</span>
-              </div>
+            <div className="hidden sm:block">
+              <MiniSparkline values={sparklines.seats} color="#38bdf8" idSuffix="seats" />
             </div>
           </div>
 
-          <div className="pt-1.5 border-t border-slate-800/60">
-            <div className="w-full bg-slate-900 rounded-full h-1 overflow-hidden flex mb-1">
-              <div className="bg-emerald-500 h-full transition-all" style={{ width: `${activePercent}%` }}></div>
-              <div className="bg-rose-500 h-full transition-all" style={{ width: `${expiredPercent}%` }}></div>
-            </div>
-            <div className="flex items-center justify-between text-[10px] text-slate-400 font-sans">
-              <span>{uniqueCustomersCount} عميل</span>
-              <span className="text-indigo-300 font-bold">
-                {(totalSeats / Math.max(1, uniqueCustomersCount)).toFixed(1)} مقعد/عميل
-              </span>
-            </div>
+          <div className="text-xs text-slate-400 flex items-center justify-between pt-2 border-t border-slate-800/70 font-sans tabular-nums">
+            <span className="font-cairo">
+              <strong className="text-emerald-400 font-sans">{uniqueActiveCustomersCount}</strong> نشط / {directoryTotalCount} عميل
+            </span>
+            <span className="text-slate-300">{activeSeats} ساري</span>
           </div>
         </div>
       </div>
 
-      {/* 4. Sub-Tab Switcher (Organized & Sleek) */}
-      <div className="flex items-center gap-2 border-b border-slate-800/80 pb-1 pt-1 overflow-x-auto no-scrollbar">
+      {/* 4. Full-Width Interactive 12-Month SVG Trend Chart */}
+      <MonthlyTrendChart fullYearSeries={monthlySeries} />
+
+      {/* 5. Sub-Tab Switcher */}
+      <div className="flex items-center gap-2 border-b border-slate-800/80 pb-1.5 overflow-x-auto no-scrollbar">
         <button
+          type="button"
           onClick={() => setActiveTab('platforms')}
-          className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
+          className={`min-h-[40px] flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
             activeTab === 'platforms'
-              ? 'bg-indigo-600 text-white shadow-lg shadow-indigo-600/30 font-black'
-              : 'bg-slate-900/60 text-slate-400 hover:text-slate-200 hover:bg-slate-800/60 border border-slate-800/60'
+              ? 'bg-indigo-600 text-white font-black shadow-sm'
+              : 'bg-slate-900/60 text-slate-400 hover:text-slate-200 border border-slate-800/60'
           }`}
         >
           <BarChart3 className="w-3.5 h-3.5" />
-          <span>المنصات والمقاعد</span>
-          <span className="text-[10px] px-1.5 py-0.2 rounded-md bg-white/10 font-sans">{platformFinancials.length}</span>
+          <span>المنصات والحصص</span>
+          <span className="text-[10px] px-1.5 py-0.2 rounded-md bg-white/10 font-sans tabular-nums">{platformFinancials.length}</span>
         </button>
 
         <button
+          type="button"
           onClick={() => setActiveTab('health')}
-          className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
+          className={`min-h-[40px] flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
             activeTab === 'health'
-              ? 'bg-indigo-600 text-white shadow-lg shadow-indigo-600/30 font-black'
-              : 'bg-slate-900/60 text-slate-400 hover:text-slate-200 hover:bg-slate-800/60 border border-slate-800/60'
+              ? 'bg-indigo-600 text-white font-black shadow-sm'
+              : 'bg-slate-900/60 text-slate-400 hover:text-slate-200 border border-slate-800/60'
           }`}
         >
           <ShieldCheck className="w-3.5 h-3.5" />
           <span>المتابعة والتجديد</span>
           {warningSeats > 0 && (
-            <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-amber-500/20 text-amber-300 font-sans font-bold border border-amber-500/30">
-              {warningSeats} تنبيه
-            </span>
+            <span className="w-2 h-2 rounded-full bg-amber-400" />
           )}
         </button>
 
         <button
+          type="button"
           onClick={() => setActiveTab('recent')}
-          className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
+          className={`min-h-[40px] flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
             activeTab === 'recent'
-              ? 'bg-indigo-600 text-white shadow-lg shadow-indigo-600/30 font-black'
-              : 'bg-slate-900/60 text-slate-400 hover:text-slate-200 hover:bg-slate-800/60 border border-slate-800/60'
+              ? 'bg-indigo-600 text-white font-black shadow-sm'
+              : 'bg-slate-900/60 text-slate-400 hover:text-slate-200 border border-slate-800/60'
           }`}
         >
           <Sparkles className="w-3.5 h-3.5" />
-          <span>العمليات الأخيرة</span>
-          <span className="text-[10px] px-1.5 py-0.2 rounded-md bg-white/10 font-sans">{recentAccounts.length}</span>
+          <span>أحدث العقود</span>
         </button>
       </div>
 
-      {/* 5. Sub-Tab Content Views */}
-
-      {/* TAB 1: Platform Performance & Seats Breakdown */}
+      {/* TAB 1: Two-Way Interactive Platform Performance + Exact-100% Donut */}
       {activeTab === 'platforms' && (
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 animate-in fade-in duration-200">
-          {/* Main Visual Comparison Bars (2 Cols) */}
-          <div className="glass-panel p-4 sm:p-5 lg:col-span-2 space-y-3.5">
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+          {/* Platform Bars (2 Cols) */}
+          <div className="glass-panel p-4 sm:p-5 lg:col-span-2 space-y-3">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <BarChart3 className="w-4 h-4 text-indigo-400" />
-                <h3 className="text-sm font-black text-white">تحليل أداء المنصات المالي</h3>
+                <h3 className="text-sm font-black text-white">أداء المنصات</h3>
               </div>
-              <div className="flex items-center gap-3 text-[10px] text-slate-400 font-sans">
+              <div className="flex items-center gap-3 text-[10px] text-slate-400">
                 <span className="flex items-center gap-1.5">
-                  <span className="w-2 h-2 rounded-full bg-indigo-500"></span> إيراد
+                  <span className="w-2 h-2 rounded-full bg-indigo-500" /> إيراد
                 </span>
                 <span className="flex items-center gap-1.5">
-                  <span className="w-2 h-2 rounded-full bg-amber-400"></span> تكلفة
+                  <span className="w-2 h-2 rounded-full bg-amber-400" /> تكلفة
                 </span>
               </div>
             </div>
 
-            <div className="space-y-3 pt-1">
+            <div className="space-y-2.5 pt-1">
               {platformFinancials.map((plat) => {
                 const revPercent = Math.round((plat.revenue / maxPlatformRev) * 100);
                 const costPercent = Math.round((plat.cost / maxPlatformRev) * 100);
                 const isProfitable = plat.netProfit >= 0;
+                const isSyncedHover = hoveredPlatform === plat.name;
 
                 return (
                   <div
                     key={plat.name}
                     id={`platform-card-${plat.name}`}
-                    className={`p-3.5 rounded-2xl bg-slate-900/70 border transition-all ${
+                    onMouseEnter={() => setHoveredPlatform(plat.name)}
+                    onMouseLeave={() => setHoveredPlatform(null)}
+                    onTouchStart={() => setHoveredPlatform(plat.name)}
+                    className={`p-3 rounded-2xl bg-slate-900/70 border transition-colors ${
                       highlightedPlatform === plat.name
                         ? 'border-rose-500 ring-2 ring-rose-500/40 bg-rose-950/20'
+                        : isSyncedHover
+                        ? 'border-indigo-500/60 bg-slate-800/75'
                         : 'border-slate-800/80 hover:border-slate-700'
                     }`}
                   >
-                    {/* Header line of platform */}
-                    <div className="flex items-center justify-between text-xs font-bold mb-2">
-                      <div className="flex items-center gap-2">
-                        <span className="w-2.5 h-2.5 rounded-full shrink-0 shadow-sm" style={{ backgroundColor: plat.color }}></span>
-                        <span className="text-white font-black text-xs sm:text-sm">{plat.name}</span>
-                        
-                        <div className="flex items-center gap-1.5 font-sans">
-                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-indigo-500/10 text-indigo-300 border border-indigo-500/20 flex items-center gap-1">
-                            <Layers className="w-3 h-3 text-indigo-400" />
-                            <span>{plat.totalSeats} مقعد</span>
-                            {plat.activeSeats !== plat.totalSeats && (
-                              <span className="text-emerald-400 font-normal">({plat.activeSeats})</span>
-                            )}
-                          </span>
-                          <span className="text-[10px] text-slate-400 px-1.5 py-0.5 rounded bg-slate-950 border border-slate-800">
-                            {plat.uniqueCustomersCount} عميل
+                    <div className="flex items-center justify-between gap-2 text-sm font-bold mb-2.5">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <PlatformIcon name={plat.name} color={plat.color} size="lg" />
+                        <div className="min-w-0">
+                          <span className="text-white font-black text-sm sm:text-base block truncate">{plat.name}</span>
+                          <span className="text-xs text-slate-400 font-sans tabular-nums">
+                            {plat.activeSeats} مقعد نشط • {plat.uniqueCustomersCount} عميل
                           </span>
                         </div>
                       </div>
 
-                      {/* Net profit badge */}
-                      <span className={`text-[11px] font-black px-2 py-0.5 rounded-lg border font-sans ${
-                        isProfitable 
-                          ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20' 
-                          : 'bg-rose-500/10 text-rose-400 border-rose-500/20'
+                      <span className={`text-xs sm:text-sm font-black px-3 py-1 rounded-xl border font-sans tabular-nums shrink-0 ${
+                        isProfitable
+                          ? 'bg-emerald-500/12 text-emerald-400 border-emerald-500/25'
+                          : 'bg-rose-500/12 text-rose-400 border-rose-500/25'
                       }`}>
                         {isProfitable ? `+${plat.netProfit.toLocaleString()}` : plat.netProfit.toLocaleString()} ج.م
                       </span>
                     </div>
 
-                    {/* Dual Comparative Visual Bars */}
-                    <div className="space-y-1.5 pt-1">
-                      {/* Revenue Bar */}
-                      <div className="flex items-center gap-2 text-[10px] font-sans">
-                        <span className="w-12 text-slate-400 shrink-0">إيراد:</span>
-                        <div className="w-full bg-slate-950 rounded-full h-2 overflow-hidden flex items-center">
-                          <div 
-                            className="h-full rounded-full transition-all duration-500" 
-                            style={{ width: `${Math.max(revPercent, 3)}%`, backgroundColor: plat.color }}
-                          ></div>
+                    <div className="space-y-2">
+                      <div className="flex items-center gap-2.5 text-xs font-sans tabular-nums">
+                        <span className="w-11 text-slate-300 font-cairo shrink-0">إيراد</span>
+                        <div className="w-full bg-slate-950 rounded-full h-2 overflow-hidden">
+                          <div
+                            className="h-full rounded-full transition-all duration-300"
+                            style={{ width: `${Math.max(revPercent, 2)}%`, backgroundColor: plat.color }}
+                          />
                         </div>
                         <span className="w-16 text-left font-bold text-white shrink-0">
                           {plat.revenue.toLocaleString()}
                         </span>
                       </div>
 
-                      {/* Cost Bar */}
-                      <div className="flex items-center gap-2 text-[10px] font-sans">
-                        <span className="w-12 text-slate-500 shrink-0">تكلفة:</span>
-                        <div className="w-full bg-slate-950 rounded-full h-1.5 overflow-hidden flex items-center">
-                          <div 
-                            className="h-full rounded-full transition-all duration-500 bg-amber-400/80" 
+                      <div className="flex items-center gap-2.5 text-xs font-sans tabular-nums">
+                        <span className="w-11 text-slate-400 font-cairo shrink-0">تكلفة</span>
+                        <div className="w-full bg-slate-950 rounded-full h-2 overflow-hidden">
+                          <div
+                            className="h-full rounded-full transition-all duration-300 bg-amber-400/85"
                             style={{ width: `${Math.max(costPercent, 2)}%` }}
-                          ></div>
+                          />
                         </div>
-                        <span className="w-16 text-left text-amber-400/90 shrink-0 font-medium">
+                        <span className="w-16 text-left text-amber-300 shrink-0 font-semibold">
                           {plat.cost.toLocaleString()}
                         </span>
                       </div>
@@ -446,7 +486,7 @@ export const DashboardView = ({ onViewCustomer, onViewPlan }) => {
             </div>
           </div>
 
-          {/* Interactive Donut Chart for Market Share (1 Col) */}
+          {/* Market Share Donut + Top Profitable Card (1 Col) */}
           <div className="glass-panel p-4 sm:p-5 flex flex-col justify-between space-y-4">
             <div>
               <div className="flex items-center justify-between mb-3">
@@ -454,27 +494,36 @@ export const DashboardView = ({ onViewCustomer, onViewPlan }) => {
                   <PieChart className="w-4 h-4 text-indigo-400" />
                   <h3 className="text-sm font-black text-white">توزيع الحصص السوقية</h3>
                 </div>
-                <span className="text-[10px] text-slate-400 font-bold font-sans">حسب الإيراد</span>
+                <span className="text-[10px] text-slate-400 font-bold">100% دقيقة</span>
               </div>
 
-              {/* Pure SVG Donut Chart */}
-              <DonutChart data={platformFinancials} totalRevenue={totalRevenue} />
+              <DonutChart
+                data={platformFinancials}
+                totalRevenue={totalRevenue}
+                activePlatformName={hoveredPlatform}
+                onHoverPlatform={setHoveredPlatform}
+              />
             </div>
 
-            {/* Top Performer Card (Sorted strictly by Net Profit!) */}
             {topProfitablePlatform && (
               <div className="pt-3 border-t border-slate-800">
-                <div className="p-3 rounded-xl bg-gradient-to-r from-amber-500/10 to-indigo-500/10 border border-amber-500/20 flex items-center justify-between">
-                  <div className="flex items-center gap-2.5">
-                    <div className="w-7 h-7 rounded-lg bg-amber-500/20 text-amber-400 flex items-center justify-center font-bold shrink-0">
+                <div
+                  onMouseEnter={() => setHoveredPlatform(topProfitablePlatform.name)}
+                  onMouseLeave={() => setHoveredPlatform(null)}
+                  className="p-3 rounded-2xl bg-slate-900/90 border border-amber-500/25 flex items-center justify-between cursor-pointer hover:border-amber-500/45 transition-colors"
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="w-8 h-8 rounded-xl bg-amber-500/15 text-amber-400 flex items-center justify-center shrink-0">
                       <Award className="w-4 h-4" />
                     </div>
-                    <div>
-                      <span className="text-[9px] text-slate-400 block font-bold">الأكثر ربحية</span>
-                      <strong className="text-xs text-white block">{topProfitablePlatform.name}</strong>
+                    <div className="min-w-0">
+                      <span className="text-[10px] text-slate-400 block font-bold">الأكثر ربحية</span>
+                      <strong className="text-xs text-white block truncate">{topProfitablePlatform.name}</strong>
                     </div>
                   </div>
-                  <span className={`text-xs font-black font-sans ${topProfitablePlatform.netProfit >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                  <span className={`text-xs font-black font-sans tabular-nums shrink-0 ${
+                    topProfitablePlatform.netProfit >= 0 ? 'text-emerald-400' : 'text-rose-400'
+                  }`}>
                     {topProfitablePlatform.netProfit >= 0 ? '+' : ''}{topProfitablePlatform.netProfit.toLocaleString()} ج.م
                   </span>
                 </div>
@@ -486,76 +535,79 @@ export const DashboardView = ({ onViewCustomer, onViewPlan }) => {
 
       {/* TAB 2: Contract Health & Provider Renewals */}
       {activeTab === 'health' && (
-        <div className="space-y-4 animate-in fade-in duration-200">
+        <div className="space-y-4">
           <div className="glass-panel p-4 sm:p-5 space-y-3">
-            <div className="flex items-center justify-between text-xs font-bold">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-bold">
               <span className="text-white flex items-center gap-2">
                 <ShieldCheck className="w-4 h-4 text-emerald-400" />
-                <span className="font-black text-sm">مؤشر سلامة المقاعد والاشتراكات</span>
+                <span className="font-black text-sm">سلامة المقاعد</span>
               </span>
-              <div className="flex items-center gap-3 text-xs font-sans font-bold">
-                <span className="text-emerald-400">🟢 {activeSeats} ساري</span>
-                {warningSeats > 0 && <span className="text-amber-400">🟡 {warningSeats} للتجديد</span>}
-                <span className="text-rose-400">🔴 {expiredSeats} منتهي</span>
+              <div className="flex items-center gap-3 text-xs font-sans tabular-nums font-bold">
+                <span className="flex items-center gap-1.5 text-emerald-400">
+                  <span className="w-2 h-2 rounded-full bg-emerald-400" /> {activeSeats} ساري
+                </span>
+                {warningSeats > 0 && (
+                  <span className="flex items-center gap-1.5 text-amber-400">
+                    <span className="w-2 h-2 rounded-full bg-amber-400" /> {warningSeats} قريب الانتهاء
+                  </span>
+                )}
+                <span className="flex items-center gap-1.5 text-rose-400">
+                  <span className="w-2 h-2 rounded-full bg-rose-400" /> {expiredSeats} منتهي
+                </span>
               </div>
             </div>
 
-            <div className="w-full bg-slate-900 rounded-full h-2.5 overflow-hidden flex shadow-inner">
-              <div className="bg-emerald-500 h-full transition-all" style={{ width: `${activePercent}%` }}></div>
-              <div className="bg-amber-400 h-full transition-all" style={{ width: `${totalSeats > 0 ? Math.round((warningSeats / totalSeats) * 100) : 0}%` }}></div>
-              <div className="bg-rose-500 h-full transition-all" style={{ width: `${expiredPercent}%` }}></div>
+            <div className="w-full bg-slate-900 rounded-full h-2 overflow-hidden flex">
+              <div className="bg-emerald-500 h-full transition-all" style={{ width: `${activePercent}%` }} />
+              <div className="bg-amber-400 h-full transition-all" style={{ width: `${totalSeats > 0 ? Math.round((warningSeats / totalSeats) * 100) : 0}%` }} />
+              <div className="bg-rose-500 h-full transition-all" style={{ width: `${expiredPercent}%` }} />
             </div>
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            {/* Priority Renewals / Warning Contracts */}
+            {/* Expiring Soon Subscriber Contracts */}
             <div className="glass-panel p-4 sm:p-5 space-y-3">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
                   <Clock className="w-4 h-4 text-amber-400" />
-                  <h3 className="text-sm font-black text-white">مقاعد تتطلب التجديد</h3>
+                  <h3 className="text-sm font-black text-white">عقود تتطلب التجديد</h3>
                 </div>
-                <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-300 font-bold border border-amber-500/20 font-sans">
-                  {expiringSoonAccounts.length} عقود
+                <span className="text-[10px] px-2 py-0.5 rounded-full bg-slate-900 text-amber-300 font-bold border border-slate-800 font-sans tabular-nums">
+                  {expiringSoonAccounts.length}
                 </span>
               </div>
 
               <div className="space-y-2">
                 {expiringSoonAccounts.length === 0 ? (
-                  <div className="text-center py-8 text-slate-500 text-xs font-bold flex flex-col items-center gap-1">
+                  <div className="text-center py-8 text-slate-500 text-xs font-bold flex flex-col items-center gap-1.5">
                     <CheckCircle2 className="w-6 h-6 text-emerald-400/60" />
-                    <span>جميع مقاعد المشتركين مستقرة</span>
+                    <span>جميع المقاعد مستقرة</span>
                   </div>
                 ) : (
-                  expiringSoonAccounts.map(acc => {
-                    const plan = plans.find(p => p.id === acc.servicePlanId);
-                    const cust = customers.find(c => c.id === acc.customerId);
+                  expiringSoonAccounts.map((acc) => {
+                    const plan = plans.find((p) => p.id === acc.servicePlanId);
+                    const cust = customers.find((c) => c.id === acc.customerId);
                     const phone = cust?.phone || acc.customerPhone || '';
                     const seats = acc.seats || parseInt(acc.seatsCount) || 1;
 
                     return (
-                      <div 
+                      <div
                         key={acc.id}
-                        className="p-3 rounded-xl bg-slate-900/60 border border-slate-800 hover:border-slate-700 transition-all flex items-center justify-between gap-3"
+                        className="p-3 rounded-2xl bg-slate-900/60 border border-slate-800 hover:border-slate-700 transition-colors flex items-center justify-between gap-3"
                       >
-                        <div className="flex items-center gap-2.5 truncate">
-                          <div 
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <button
+                            type="button"
                             onClick={() => cust && onViewCustomer?.(cust)}
-                            className={`w-8 h-8 rounded-lg bg-amber-500/10 border border-amber-500/20 text-amber-400 flex items-center justify-center font-bold text-xs shrink-0 ${
-                              cust && onViewCustomer ? 'cursor-pointer hover:bg-amber-500/30 transition-all' : ''
-                            }`}
-                            title={cust && onViewCustomer ? 'عرض اشتراكات هذا العضو' : ''}
+                            className="w-9 h-9 rounded-xl bg-amber-500/10 border border-amber-500/20 text-amber-300 flex items-center justify-center font-bold text-xs shrink-0 cursor-pointer"
                           >
                             {cust?.name ? cust.name.slice(0, 1) : 'م'}
-                          </div>
-                          <div className="truncate">
+                          </button>
+                          <div className="min-w-0">
                             <div className="flex items-center gap-1.5">
-                              <h4 
+                              <h4
                                 onClick={() => cust && onViewCustomer?.(cust)}
-                                className={`text-xs font-black text-white truncate ${
-                                  cust && onViewCustomer ? 'cursor-pointer hover:text-indigo-300 hover:underline transition-colors' : ''
-                                }`}
-                                title={cust && onViewCustomer ? 'عرض اشتراكات هذا العضو' : ''}
+                                className="text-xs font-black text-white truncate cursor-pointer hover:text-indigo-300"
                               >
                                 {cust?.name || acc.customerName || 'مشترك'}
                               </h4>
@@ -565,33 +617,32 @@ export const DashboardView = ({ onViewCustomer, onViewPlan }) => {
                                 </span>
                               )}
                             </div>
-                            <div className="flex items-center gap-2 text-[10px] text-slate-400">
-                              <span 
+                            <div className="flex items-center gap-2 text-[10px] text-slate-400 mt-0.5">
+                              <span
                                 onClick={() => plan && onViewPlan?.(plan)}
-                                className={`text-indigo-400 ${
-                                  plan && onViewPlan ? 'cursor-pointer hover:text-indigo-300 hover:underline transition-colors' : ''
-                                }`}
-                                title={plan && onViewPlan ? 'عرض مكونات وأعضاء الخطة' : ''}
+                                className="text-indigo-400 truncate cursor-pointer hover:underline"
                               >
                                 {plan?.name || 'خدمة'}
                               </span>
                               <span>•</span>
-                              <span className="text-amber-400 font-bold font-sans">
-                                {acc.daysLeft <= 0 ? 'انتهى' : `متبقي ${acc.daysLeft} يوم`}
+                              <span className="text-amber-400 font-bold">
+                                {acc.daysLeft <= 0 ? 'انتهى اليوم' : `متبقي ${formatArabicDays(acc.daysLeft)}`}
                               </span>
                             </div>
                           </div>
                         </div>
 
                         {phone && (
-                          <button
-                            onClick={() => window.open(`https://wa.me/${phone.replace(/[^0-9]/g, '')}`, '_blank')}
-                            className="p-1.5 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 hover:bg-emerald-500/20 transition-all cursor-pointer flex items-center gap-1 text-[11px] font-bold shrink-0"
+                          <a
+                            href={`https://wa.me/${phone.replace(/[^0-9]/g, '')}`}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="min-h-[38px] px-3 py-1.5 rounded-xl bg-emerald-500/12 border border-emerald-500/25 text-emerald-400 hover:bg-emerald-500/20 transition-colors flex items-center gap-1.5 text-[11px] font-bold shrink-0"
                             title="تواصل عبر واتساب للتجديد"
                           >
                             <MessageCircle className="w-3.5 h-3.5" />
-                            <span className="hidden sm:inline">تجديد</span>
-                          </button>
+                            <span className="hidden sm:inline">واتساب</span>
+                          </a>
                         )}
                       </div>
                     );
@@ -600,47 +651,45 @@ export const DashboardView = ({ onViewCustomer, onViewPlan }) => {
               </div>
             </div>
 
-            {/* Provider Plans Health Tracker */}
+            {/* Active Provider Plans */}
             <div className="glass-panel p-4 sm:p-5 space-y-3">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
-                  <Activity className="w-4 h-4 text-indigo-400" />
-                  <h3 className="text-sm font-black text-white">خطط المزودين الأساسية</h3>
+                  <Layers className="w-4 h-4 text-indigo-400" />
+                  <h3 className="text-sm font-black text-white">دورات تجديد الأكونتات</h3>
                 </div>
-                <span className="text-[10px] px-2 py-0.5 rounded-full bg-slate-900 text-slate-400 font-bold font-sans">
-                  {activePlansWithExpiry.length} خطط
+                <span className="text-[10px] px-2 py-0.5 rounded-full bg-slate-900 text-slate-400 font-bold font-sans tabular-nums">
+                  {activePlansWithExpiry.length}
                 </span>
               </div>
 
               <div className="space-y-2">
-                {activePlansWithExpiry.slice(0, 6).map(plan => {
+                {activePlansWithExpiry.slice(0, 6).map((plan) => {
                   const expiry = plan.expiryInfo;
-
                   return (
-                    <div 
+                    <div
                       key={plan.id}
-                      className="p-3 rounded-xl bg-slate-900/60 border border-slate-800 hover:border-slate-700 transition-all flex items-center justify-between gap-3"
+                      onClick={() => onViewPlan?.(plan)}
+                      className="p-3 rounded-2xl bg-slate-900/60 border border-slate-800 hover:border-slate-700 transition-colors flex items-center justify-between gap-3 cursor-pointer"
                     >
-                      <div className="truncate">
+                      <div className="min-w-0">
                         <h4 className="text-xs font-black text-white truncate">{plan.name}</h4>
-                        <div className="flex items-center gap-2 text-[10px] text-slate-400 font-sans">
-                          <span className="font-bold text-amber-400">{getPlanCost(plan).toLocaleString()} ج.م</span>
+                        <div className="flex items-center gap-2 text-[10px] text-slate-400 font-sans tabular-nums mt-0.5">
+                          <span className="font-bold text-amber-300">{getPlanCost(plan).toLocaleString()} ج.م</span>
                           <span>•</span>
-                          <span className="text-indigo-300 font-bold">{plan.maxMembers || 4} مقاعد</span>
+                          <span className="text-slate-400">سعة {plan.maxMembers || 5} مقاعد</span>
                         </div>
                       </div>
 
-                      <div className="text-left font-sans shrink-0">
-                        <span className={`text-[10px] px-2 py-0.5 rounded-full font-bold border ${
-                          expiry.status === 'expired'
-                            ? 'bg-rose-500/10 text-rose-400 border-rose-500/20'
-                            : expiry.status === 'warning'
-                            ? 'bg-amber-500/10 text-amber-400 border-amber-500/20'
-                            : 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20'
-                        }`}>
-                          {expiry.daysLeft < 900 ? `${expiry.daysLeft} يوم` : 'نشطة'}
-                        </span>
-                      </div>
+                      <span className={`text-[10px] px-2.5 py-1 rounded-full font-bold border shrink-0 ${
+                        expiry.status === 'expired'
+                          ? 'bg-rose-500/10 text-rose-400 border-rose-500/20'
+                          : expiry.status === 'warning'
+                          ? 'bg-amber-500/10 text-amber-400 border-amber-500/20'
+                          : 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20'
+                      }`}>
+                        {expiry.daysLeft < 900 ? formatArabicDays(expiry.daysLeft) : 'جاهز'}
+                      </span>
                     </div>
                   );
                 })}
@@ -650,16 +699,16 @@ export const DashboardView = ({ onViewCustomer, onViewPlan }) => {
         </div>
       )}
 
-      {/* TAB 3: Recent Activity & New Subscribers */}
+      {/* TAB 3: Recent Contracts (Stacked Clean Cards) */}
       {activeTab === 'recent' && (
-        <div className="glass-panel p-4 sm:p-5 space-y-3.5 animate-in fade-in duration-200">
+        <div className="glass-panel p-4 sm:p-5 space-y-3">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
-              <Sparkles className="w-4 h-4 text-amber-400" />
-              <h3 className="text-sm font-black text-white">العمليات الأخيرة</h3>
+              <Sparkles className="w-4 h-4 text-indigo-400" />
+              <h3 className="text-sm font-black text-white">أحدث العقود المسجلة</h3>
             </div>
-            <span className="text-[10px] px-2 py-0.5 rounded-full bg-slate-900 text-slate-400 font-bold font-sans">
-              {recentAccounts.length} عمليات
+            <span className="text-[10px] px-2 py-0.5 rounded-full bg-slate-900 text-slate-400 font-bold font-sans tabular-nums">
+              {recentAccounts.length}
             </span>
           </div>
 
@@ -669,9 +718,9 @@ export const DashboardView = ({ onViewCustomer, onViewPlan }) => {
                 لا توجد عقود مسجلة
               </div>
             ) : (
-              recentAccounts.map(acc => {
-                const plan = plans.find(p => p.id === acc.servicePlanId);
-                const cust = customers.find(c => c.id === acc.customerId);
+              recentAccounts.map((acc) => {
+                const plan = plans.find((p) => p.id === acc.servicePlanId);
+                const cust = customers.find((c) => c.id === acc.customerId);
                 const statusObj = getAccountStatus ? getAccountStatus(acc) : { label: 'نشط', status: 'active' };
                 const isExpired = statusObj.status === 'expired';
                 const priceVal = getAccountRevenue ? getAccountRevenue(acc) : parseFloat(acc.revenue ?? acc.price ?? 0);
@@ -680,68 +729,48 @@ export const DashboardView = ({ onViewCustomer, onViewPlan }) => {
                 return (
                   <div
                     key={acc.id}
-                    className="p-3 rounded-xl bg-slate-900/50 border border-slate-800/80 hover:border-slate-700 transition-all flex items-center justify-between gap-3"
+                    className="p-3 rounded-2xl bg-slate-900/55 border border-slate-800/80 hover:border-slate-700 transition-colors flex items-center justify-between gap-3"
                   >
-                    <div className="flex items-center gap-2.5 truncate">
-                      <div 
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <button
+                        type="button"
                         onClick={() => cust && onViewCustomer?.(cust)}
-                        className={`w-8 h-8 rounded-lg bg-indigo-500/10 border border-indigo-500/20 text-indigo-400 flex items-center justify-center font-bold text-xs shrink-0 ${
-                          cust && onViewCustomer ? 'cursor-pointer hover:bg-indigo-500/30 transition-all' : ''
-                        }`}
-                        title={cust && onViewCustomer ? 'عرض اشتراكات هذا العضو' : ''}
+                        className="w-9 h-9 rounded-xl bg-indigo-500/10 border border-indigo-500/20 text-indigo-400 flex items-center justify-center font-bold text-xs shrink-0 cursor-pointer"
                       >
                         {cust?.name ? cust.name.slice(0, 1) : 'م'}
-                      </div>
-                      <div className="truncate">
+                      </button>
+                      <div className="min-w-0">
                         <div className="flex items-center gap-1.5">
-                          <h4 
+                          <h4
                             onClick={() => cust && onViewCustomer?.(cust)}
-                            className={`text-xs font-black text-white truncate ${
-                              cust && onViewCustomer ? 'cursor-pointer hover:text-indigo-300 hover:underline transition-colors' : ''
-                            }`}
-                            title={cust && onViewCustomer ? 'عرض اشتراكات هذا العضو' : ''}
+                            className="text-xs font-black text-white truncate cursor-pointer hover:text-indigo-300"
                           >
                             {cust?.name || acc.customerName || 'مشترك'}
                           </h4>
                           {seats > 1 && (
-                            <span className="text-[9px] px-1.5 py-0.2 rounded bg-indigo-500/20 text-indigo-300 font-bold font-sans shrink-0">
+                            <span className="text-[9px] px-1.5 py-0.2 rounded bg-amber-500/15 text-amber-300 font-bold font-sans">
                               {seats} مقاعد
                             </span>
                           )}
                         </div>
-                        <div className="flex items-center gap-2 text-[10px] text-slate-400 font-medium">
-                          <span 
+                        <div className="flex items-center gap-2 text-[10px] text-slate-400 mt-0.5 font-sans tabular-nums">
+                          <span
                             onClick={() => plan && onViewPlan?.(plan)}
-                            className={`text-indigo-400 font-bold ${
-                              plan && onViewPlan ? 'cursor-pointer hover:text-indigo-300 hover:underline transition-colors' : ''
-                            }`}
-                            title={plan && onViewPlan ? 'عرض مكونات وأعضاء الخطة' : ''}
+                            className="text-indigo-400 font-cairo truncate cursor-pointer hover:underline"
                           >
                             {plan?.name || 'خدمة'}
                           </span>
                           <span>•</span>
-                          <span dir="ltr" className="font-sans">{acc.startDate || '—'}</span>
-                          <span>•</span>
-                          <span className="font-sans">{acc.durationDays || 30} يوم</span>
+                          <span>{acc.startDate || '—'}</span>
                         </div>
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-3 shrink-0">
-                      <div className="text-left font-sans">
-                        <span className="text-xs font-black text-white">{priceVal.toLocaleString()} ج.م</span>
-                      </div>
-
-                      <span
-                        className={`text-[9px] px-2 py-0.5 rounded-full font-bold flex items-center gap-1 ${
-                          isExpired
-                            ? 'bg-rose-500/15 text-rose-300 border border-rose-500/30'
-                            : 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
-                        }`}
-                      >
-                        <span className={`w-1 h-1 rounded-full ${isExpired ? 'bg-rose-400' : 'bg-emerald-400'}`}></span>
-                        <span>{statusObj.label}</span>
+                    <div className="flex items-center gap-2 shrink-0 font-sans tabular-nums">
+                      <span className="text-xs font-black text-white">
+                        {priceVal.toLocaleString()} ج.م
                       </span>
+                      <span className={`w-2 h-2 rounded-full ${isExpired ? 'bg-rose-400' : 'bg-emerald-400'}`} title={statusObj.label} />
                     </div>
                   </div>
                 );

@@ -20,7 +20,9 @@ import {
 } from 'lucide-react';
 import { useData } from '../context/DataContext';
 import { SearchableSelect } from './SearchableSelect';
+import { ModalSheet } from './ModalSheet';
 import { DURATION_PRESETS, getPlanSeatPrice, getPlanPriceLabel } from '../services/financials';
+import { formatArabicDays } from '../utils/uiFormatters';
 
 export const CustomerSubscriptionsModal = ({ 
   isOpen, 
@@ -180,15 +182,16 @@ export const CustomerSubscriptionsModal = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-black/90 animate-in select-none">
-      <div 
-        className="fixed inset-0 -z-10" 
-        onClick={onClose} 
-      />
-
-      <div className="w-full max-w-3xl bg-[#0a0f1d] border border-slate-700/80 rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
-        {/* Top Header */}
-        <div className="p-5 border-b border-slate-800/80 bg-slate-900/60 flex items-start justify-between gap-4">
+    <>
+      <ModalSheet
+        isOpen={isOpen && !!customer}
+        onClose={onClose}
+        maxWidthClass="max-w-3xl"
+        zIndexClass="z-[80]"
+      >
+        <div className="flex flex-col flex-1 min-h-0 overflow-hidden">
+          {/* Top Header */}
+          <div className="p-4 sm:p-5 border-b border-slate-800/80 bg-slate-900/60 flex items-start justify-between gap-4 shrink-0">
           <div className="flex items-center gap-3.5">
             {/* Avatar Initial Ring */}
             <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-indigo-500/20 to-violet-500/30 border border-indigo-500/30 flex items-center justify-center text-indigo-300 font-black text-base shadow-lg shrink-0">
@@ -431,7 +434,7 @@ export const CustomerSubscriptionsModal = ({
                         <span>بدأ: {acc.startDate || '—'}</span>
                       </span>
                       <span>•</span>
-                      <span>المدة: {acc.durationDays || 30} يوم</span>
+                      <span>المدة: {formatArabicDays(acc.durationDays || 30)}</span>
                       {acc.seatsCount > 1 && (
                         <>
                           <span>•</span>
@@ -498,19 +501,26 @@ export const CustomerSubscriptionsModal = ({
             })
           )}
         </div>
-      </div>
+        </div>
+      </ModalSheet>
 
-      {/* Edit / Create Subscription Inner Modal */}
-      {editingAcc && (
-        <div className="fixed inset-0 z-60 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md">
-          <div className="w-full max-w-md bg-[#0b1120] border border-slate-700 rounded-3xl p-6 shadow-2xl space-y-4 animate-in">
+      {/* Edit / Create Subscription Nested Sheet (z-[90]) */}
+      <ModalSheet
+        isOpen={!!editingAcc}
+        onClose={() => setEditingAcc(null)}
+        maxWidthClass="max-w-md"
+        zIndexClass="z-[90]"
+      >
+        {editingAcc && (
+          <div className="p-6 space-y-4 overflow-y-auto">
             <div className="flex items-center justify-between pb-3 border-b border-slate-800">
               <h4 className="text-sm font-black text-white">
                 {editingAcc.id ? 'تعديل اشتراك العميل' : 'إضافة اشتراك جديد'}
               </h4>
               <button
+                type="button"
                 onClick={() => setEditingAcc(null)}
-                className="w-7 h-7 rounded-full bg-slate-800 text-slate-400 hover:text-white flex items-center justify-center cursor-pointer"
+                className="w-8 h-8 rounded-full bg-slate-800 text-slate-400 hover:text-white flex items-center justify-center cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -524,13 +534,17 @@ export const CustomerSubscriptionsModal = ({
                   value={editingAcc.servicePlanId || ''}
                   onChange={(val) => {
                     const selPlan = plans.find(p => p.id === val);
-                    const suggestedPrice = selPlan ? getPlanSeatPrice(selPlan, 'monthly') : 0;
-                    setEditingAcc({
-                      ...editingAcc,
-                      servicePlanId: val,
-                      price: suggestedPrice || editingAcc.price || 0,
-                      revenue: suggestedPrice || editingAcc.price || 0
-                    });
+                    if (editingAcc.id) {
+                      setEditingAcc({ ...editingAcc, servicePlanId: val });
+                    } else {
+                      const suggestedPrice = selPlan ? getPlanSeatPrice(selPlan, 'yearly') : 0;
+                      setEditingAcc({
+                        ...editingAcc,
+                        servicePlanId: val,
+                        price: suggestedPrice || editingAcc.price || 0,
+                        revenue: suggestedPrice || editingAcc.price || 0
+                      });
+                    }
                   }}
                   placeholder="اختر الخطة..."
                 />
@@ -617,23 +631,23 @@ export const CustomerSubscriptionsModal = ({
                 <button
                   type="button"
                   onClick={() => setEditingAcc(null)}
-                  className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-bold cursor-pointer"
+                  className="min-h-[42px] px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-bold cursor-pointer"
                 >
                   إلغاء
                 </button>
                 <button
                   type="submit"
                   disabled={isSaving}
-                  className="px-5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black shadow-md cursor-pointer disabled:opacity-50"
+                  className="min-h-[42px] px-5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black shadow-md cursor-pointer disabled:opacity-50"
                 >
                   {isSaving ? 'جارِ الحفظ...' : 'حفظ'}
                 </button>
               </div>
             </form>
           </div>
-        </div>
-      )}
-    </div>
+        )}
+      </ModalSheet>
+    </>
   );
 };
 

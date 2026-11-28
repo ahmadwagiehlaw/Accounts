@@ -1,4 +1,4 @@
-import React, { useState, useEffect, lazy, Suspense } from 'react';
+import React, { useState, useEffect, useCallback, lazy, Suspense } from 'react';
 import subMasterLogo from './assets/logo.png';
 import { DataProvider, useData } from './context/DataContext';
 import { Sidebar } from './components/Sidebar';
@@ -9,7 +9,8 @@ import { GlobalSearchModal } from './components/GlobalSearchModal';
 import { CustomerSubscriptionsModal } from './components/CustomerSubscriptionsModal';
 import { PlanMembersModal } from './components/PlanMembersModal';
 import { QuickCreateModal } from './components/QuickCreateModal';
-import { Loader2, AlertCircle, Plus, Search, Settings } from 'lucide-react';
+import { ViewSkeleton } from './components/ViewSkeletons';
+import { AlertCircle, Plus, Search, Settings } from 'lucide-react';
 
 const loadDashboardView = () => import('./components/DashboardView');
 const loadServicesView = () => import('./components/ServicesView');
@@ -17,6 +18,15 @@ const loadSubscriptionsView = () => import('./components/SubscriptionsView');
 const loadCustomersView = () => import('./components/CustomersView');
 const loadDataManagerView = () => import('./components/DataManagerView');
 const loadSettingsView = () => import('./components/SettingsView');
+
+const TAB_LOADERS = {
+  dashboard: loadDashboardView,
+  services: loadServicesView,
+  subscriptions: loadSubscriptionsView,
+  customers: loadCustomersView,
+  'data-manager': loadDataManagerView,
+  settings: loadSettingsView
+};
 
 const DashboardView = lazy(() => loadDashboardView().then(m => ({ default: m.DashboardView })));
 const ServicesView = lazy(() => loadServicesView().then(m => ({ default: m.ServicesView })));
@@ -40,16 +50,20 @@ function MainApp() {
     plan: null
   });
 
-  const openQuickCreate = (tab = 'subscription', customer = null, plan = null) => {
+  const openQuickCreate = useCallback((tab = 'subscription', customer = null, plan = null) => {
     setQuickCreateState({
       isOpen: true,
       tab,
       customer,
       plan
     });
-  };
+  }, []);
 
-  // Background prefetch of all lazy views so tab switching is instant (zero spinner flash)
+  const handlePrefetchTab = useCallback((tabId) => {
+    TAB_LOADERS[tabId]?.();
+  }, []);
+
+  // Idle background prefetch after initial render settles
   useEffect(() => {
     const prefetchAll = () => {
       loadServicesView();
@@ -59,14 +73,26 @@ function MainApp() {
       loadSettingsView();
     };
     if (typeof window !== 'undefined' && 'requestIdleCallback' in window) {
-      const id = window.requestIdleCallback(prefetchAll, { timeout: 1500 });
+      const id = window.requestIdleCallback(prefetchAll, { timeout: 1400 });
       return () => window.cancelIdleCallback(id);
     }
-    const timer = setTimeout(prefetchAll, 800);
+    const timer = setTimeout(prefetchAll, 700);
     return () => clearTimeout(timer);
   }, []);
 
-  // Handle native PWA shortcuts (?action=new-sub, ?tab=customers, etc.)
+  // Global Ctrl+K / Cmd+K listener (active even before GlobalSearchModal opens)
+  useEffect(() => {
+    const handleKeyDown = (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setIsSearchOpen(prev => !prev);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, []);
+
+  // Handle native PWA shortcuts (?action=new-sub, ?tab=customers)
   useEffect(() => {
     try {
       const params = new URLSearchParams(window.location.search);
@@ -82,23 +108,16 @@ function MainApp() {
     } catch (e) {
       console.warn('URL shortcut handling note:', e);
     }
-  }, []);
+  }, [openQuickCreate]);
 
-  // Loading state
   if (authLoading) {
     return (
-      <div className="flex h-screen w-screen items-center justify-center bg-[#06090f]">
-        <div className="text-center space-y-4">
-          <div className="w-16 h-16 rounded-3xl bg-indigo-600/20 text-indigo-400 border border-indigo-500/30 flex items-center justify-center mx-auto shadow-xl">
-            <Loader2 className="w-8 h-8 animate-spin" />
-          </div>
-          <p className="text-sm font-bold text-slate-300">جارِ الاتصال بالسحابة...</p>
-        </div>
+      <div className="min-h-dvh w-full bg-[#06090f] p-4 sm:p-8">
+        <ViewSkeleton view="dashboard" />
       </div>
     );
   }
 
-  // Not signed in -> Show Login
   if (!currentUser) {
     return <LoginScreen />;
   }
@@ -116,19 +135,24 @@ function MainApp() {
     }
   };
 
-  return (
-    <div className="flex h-dvh overflow-hidden bg-[#06090f]">
-      {/* Desktop Sidebar (Hidden on mobile) */}
-      <Sidebar activeTab={activeTab} setActiveTab={setActiveTab} />
+  const totalSeats = accounts.reduce((s, a) => s + (parseInt(a.seatsCount) || 1), 0);
 
-      {/* Main Content Area */}
-      <main className="flex-1 flex flex-col h-dvh overflow-y-auto overscroll-contain">
-        {/* Top Sticky Header */}
-        <header className="h-14 md:h-16 pt-safe-notch glass-panel border-b border-slate-800/80 px-3 sm:px-6 md:px-8 flex items-center justify-between sticky top-0 z-20 shrink-0 gap-2">
-          {/* Active Tab Title with Live Counter */}
-          <div className="text-xs md:text-sm font-black text-white flex items-center gap-2 truncate">
-            <img src={subMasterLogo} alt="SubMaster" className="w-5 h-5 rounded-lg md:hidden shrink-0 object-cover" />
-            <span className="hidden md:inline-block w-2 h-2 rounded-full bg-indigo-400 animate-pulse shrink-0"></span>
+  return (
+    <div className="flex h-dvh w-full max-w-full overflow-hidden bg-[#06090f]">
+      {/* Desktop Sidebar */}
+      <Sidebar
+        activeTab={activeTab}
+        setActiveTab={setActiveTab}
+        onPrefetchTab={handlePrefetchTab}
+      />
+
+      {/* Main Content Area (min-w-0 & overflow-x-hidden prevent any horizontal page scrollbar) */}
+      <main className="flex-1 min-w-0 flex flex-col h-dvh overflow-y-auto overflow-x-hidden overscroll-contain">
+        {/* Top Sticky Header (z-30, notch safe) */}
+        <header className="pt-safe-notch bg-[#080d1a]/95 backdrop-blur-md border-b border-slate-800/80 px-3.5 sm:px-6 md:px-8 flex items-center justify-between sticky top-0 z-30 shrink-0 gap-2">
+          <div className="text-sm md:text-base font-black text-white flex items-center gap-2.5 truncate">
+            <img src={subMasterLogo} alt="SubMaster" className="w-7 h-7 rounded-xl md:hidden shrink-0 object-cover" />
+            <span className="hidden md:inline-block w-2.5 h-2.5 rounded-full bg-indigo-400 shrink-0" />
             <span className="truncate">
               {activeTab === 'dashboard' && 'المركز المالي والداشبورد'}
               {activeTab === 'services' && 'خطط الاشتراكات'}
@@ -138,84 +162,86 @@ function MainApp() {
               {activeTab === 'settings' && 'إعدادات النظام والمنصات'}
             </span>
 
-            {/* Live Count Badges directly in the header */}
             {activeTab === 'services' && (
-              <span className="text-[10px] px-2 py-0.5 rounded-full bg-slate-800 text-indigo-300 font-sans font-bold border border-slate-700/80">
-                {plans.length}
+              <span className="text-xs px-2.5 py-0.5 rounded-full bg-slate-800/90 text-indigo-300 font-sans font-bold tabular-nums border border-slate-700/80">
+                {plans.filter(p => !p.isArchived && p.status !== 'archived').length}
               </span>
             )}
             {activeTab === 'subscriptions' && (
-              <span className="text-[10px] px-2 py-0.5 rounded-full bg-slate-800 text-indigo-300 font-sans font-bold border border-slate-700/80">
-                {accounts.length}
+              <span className="text-xs px-2.5 py-0.5 rounded-full bg-slate-800/90 text-indigo-300 font-sans font-bold tabular-nums border border-slate-700/80">
+                {totalSeats}
               </span>
             )}
             {activeTab === 'customers' && (
-              <span className="text-[10px] px-2 py-0.5 rounded-full bg-slate-800 text-indigo-300 font-sans font-bold border border-slate-700/80">
+              <span className="text-xs px-2.5 py-0.5 rounded-full bg-slate-800/90 text-indigo-300 font-sans font-bold tabular-nums border border-slate-700/80">
                 {customers.length}
               </span>
             )}
           </div>
 
-          {/* Quick Universal Search Trigger Button */}
+          {/* Universal Search Trigger */}
           <button
+            type="button"
             onClick={() => setIsSearchOpen(true)}
-            className="flex-1 max-w-xs mx-2 px-3 py-1.5 rounded-xl bg-slate-900/80 hover:bg-slate-800/80 border border-slate-800 text-slate-400 hover:text-slate-200 text-xs font-bold transition-all flex items-center justify-between cursor-pointer group"
+            className="flex-1 max-w-sm mx-1 sm:mx-2 min-h-[40px] px-3.5 py-2 rounded-xl bg-slate-900/90 hover:bg-slate-800/90 border border-slate-800 text-slate-300 hover:text-white text-xs sm:text-sm font-bold transition-colors flex items-center justify-between cursor-pointer group"
           >
             <div className="flex items-center gap-2 truncate">
-              <Search className="w-3.5 h-3.5 text-indigo-400 group-hover:scale-110 transition-transform" />
-              <span className="truncate text-[11px] sm:text-xs">بحث شامل...</span>
+              <Search className="w-4 h-4 text-indigo-400 shrink-0" />
+              <span className="truncate">بحث شامل...</span>
             </div>
-            <kbd className="hidden sm:inline-block text-[9px] bg-slate-950 px-1.5 py-0.5 rounded border border-slate-800 font-sans text-slate-500">
+            <kbd className="hidden sm:inline-block text-[10px] bg-slate-950 px-2 py-0.5 rounded border border-slate-800 font-sans text-slate-400">
               Ctrl+K
             </kbd>
           </button>
 
-          {/* Header Action: Quick Settings with Subtle Sync Dot (Replaces redundant "+ جديد" and "متصل" pill) */}
+          {/* Header Settings & Cloud Sync Indicator */}
           <div className="flex items-center gap-2 shrink-0">
             {firestoreError && (
               <span className="text-[10px] px-2 py-0.5 rounded-full bg-rose-500/10 text-rose-300 border border-rose-500/20 font-bold flex items-center gap-1">
                 <AlertCircle className="w-3 h-3 text-rose-400" />
-                <span className="hidden sm:inline">خطأ مزامنة</span>
+                <span className="hidden sm:inline">مزامنة</span>
               </span>
             )}
 
             <button
+              type="button"
+              onMouseEnter={() => handlePrefetchTab('settings')}
               onClick={() => setActiveTab('settings')}
-              className={`p-2 rounded-xl transition-all cursor-pointer relative ${
+              className={`min-w-[40px] min-h-[40px] p-2 rounded-xl flex items-center justify-center transition-colors cursor-pointer relative ${
                 activeTab === 'settings'
                   ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/30'
                   : 'text-slate-400 hover:text-white hover:bg-slate-800/80 border border-slate-800'
               }`}
-              title="إعدادات النظام والمنصات (سحابي متصل)"
+              title="إعدادات النظام والمنصات (متصل بالسحابة)"
               aria-label="الإعدادات"
             >
               <Settings className="w-4 h-4" />
               {!firestoreError && (
-                <span className="w-2 h-2 rounded-full bg-emerald-400 absolute top-1.5 right-1.5 ring-2 ring-[#06090f]"></span>
+                <span className="w-2 h-2 rounded-full bg-emerald-400 absolute top-1.5 right-1.5 ring-2 ring-[#080d1a]" />
               )}
             </button>
           </div>
         </header>
 
-        {/* Views Area with bottom padding for mobile tab bar */}
-        <div className="flex-1 p-3 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto pb-24 md:pb-8">
-          <Suspense fallback={<div className="flex justify-center py-20"><Loader2 className="w-6 h-6 animate-spin text-indigo-400" /></div>}>
+        {/* Views Area: Ample bottom clearance on both Mobile (pb-24) & Desktop (md:pb-24) so FAB never covers content */}
+        <div className="flex-1 p-3 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto pb-24 md:pb-24">
+          <Suspense fallback={<ViewSkeleton view={activeTab === 'dashboard' ? 'dashboard' : 'cards'} />}>
             {activeTab === 'dashboard' && (
-              <DashboardView 
+              <DashboardView
                 onViewCustomer={setViewingCustomer}
                 onViewPlan={setViewingPlan}
               />
             )}
             {activeTab === 'services' && (
-              <ServicesView 
-                initialSearch={tabSearchFilter.tab === 'services' ? tabSearchFilter.query : ''} 
+              <ServicesView
+                initialSearch={tabSearchFilter.tab === 'services' ? tabSearchFilter.query : ''}
                 onViewCustomer={setViewingCustomer}
                 onOpenQuickCreate={openQuickCreate}
               />
             )}
             {activeTab === 'subscriptions' && (
-              <SubscriptionsView 
-                pendingAdd={pendingAdd} 
+              <SubscriptionsView
+                pendingAdd={pendingAdd}
                 onAddHandled={() => setPendingAdd(false)}
                 initialSearch={tabSearchFilter.tab === 'subscriptions' ? tabSearchFilter.query : ''}
                 onViewCustomer={setViewingCustomer}
@@ -224,7 +250,7 @@ function MainApp() {
               />
             )}
             {activeTab === 'customers' && (
-              <CustomersView 
+              <CustomersView
                 initialSearch={tabSearchFilter.tab === 'customers' ? tabSearchFilter.query : ''}
                 onViewCustomer={setViewingCustomer}
                 onViewPlan={setViewingPlan}
@@ -234,21 +260,24 @@ function MainApp() {
             {activeTab === 'data-manager' && <DataManagerView />}
             {activeTab === 'settings' && <SettingsView />}
           </Suspense>
+
+          {/* Non-collapsible scroll clearance so Desktop FAB & Mobile TabBar never overlap bottom-left actions */}
+          <div className="h-16 md:h-20 shrink-0 pointer-events-none" aria-hidden="true" />
         </div>
       </main>
 
-      {/* Floating Quick Action Button (FAB) - Ultra-fast multi-tab creator */}
+      {/* Desktop-Only Floating Action Button (Mobile uses integrated '+' in MobileTabBar) */}
       <button
+        type="button"
         onClick={() => openQuickCreate('subscription')}
         aria-label="إضافة سريعة"
-        className="fixed left-4 z-40 w-13 h-13 sm:w-14 sm:h-14 rounded-2xl bg-gradient-to-br from-indigo-500 via-indigo-600 to-violet-600 text-white shadow-xl shadow-indigo-600/40 flex items-center justify-center hover:scale-105 active:scale-95 transition-all cursor-pointer group"
-        style={{ bottom: 'calc(4.5rem + env(safe-area-inset-bottom))' }}
+        className="hidden md:flex fixed bottom-6 left-6 z-40 w-13 h-13 rounded-2xl bg-gradient-to-br from-indigo-500 via-indigo-600 to-violet-600 text-white shadow-xl shadow-indigo-600/35 items-center justify-center hover:scale-105 active:scale-95 transition-transform cursor-pointer group"
         title="إضافة سريعة: اشتراك جديد • عميل جديد • خطة جديدة"
       >
-        <Plus className="w-6 h-6 sm:w-7 sm:h-7 group-hover:rotate-90 transition-transform duration-300" />
+        <Plus className="w-6 h-6 group-hover:rotate-90 transition-transform duration-200" />
       </button>
 
-      {/* Unified Fast Multi-Tab Quick Create Modal */}
+      {/* Unified Modals & Mobile Bottom Sheets */}
       <QuickCreateModal
         isOpen={quickCreateState.isOpen}
         onClose={() => setQuickCreateState(prev => ({ ...prev, isOpen: false }))}
@@ -257,8 +286,7 @@ function MainApp() {
         preselectedPlan={quickCreateState.plan}
       />
 
-      {/* Global Universal Search Modal */}
-      <GlobalSearchModal 
+      <GlobalSearchModal
         isOpen={isSearchOpen}
         onClose={() => setIsSearchOpen(false)}
         onNavigate={handleNavigateFromSearch}
@@ -266,7 +294,6 @@ function MainApp() {
         onViewPlan={setViewingPlan}
       />
 
-      {/* Global Customer Subscriptions & Contracts Modal */}
       <CustomerSubscriptionsModal
         isOpen={!!viewingCustomer}
         customer={viewingCustomer}
@@ -283,7 +310,6 @@ function MainApp() {
         onOpenQuickCreate={openQuickCreate}
       />
 
-      {/* Global Plan Members & Components Modal */}
       <PlanMembersModal
         isOpen={!!viewingPlan}
         plan={viewingPlan}
@@ -294,8 +320,13 @@ function MainApp() {
         }}
       />
 
-      {/* iOS Mobile Bottom Tab Bar */}
-      <MobileTabBar activeTab={activeTab} setActiveTab={setActiveTab} />
+      {/* Thumb-Zone Mobile Bottom Tab Bar */}
+      <MobileTabBar
+        activeTab={activeTab}
+        setActiveTab={setActiveTab}
+        onOpenQuickCreate={openQuickCreate}
+        onPrefetchTab={handlePrefetchTab}
+      />
     </div>
   );
 }
