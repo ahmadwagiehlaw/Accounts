@@ -466,10 +466,10 @@ export const QuickCreateModal = ({
                   <button
                     type="button"
                     onClick={() => setActiveTab('customer')}
-                    className="text-[10px] text-indigo-400 hover:text-indigo-300 font-bold flex items-center gap-1 cursor-pointer"
+                    className="text-xs text-indigo-400 hover:text-indigo-300 font-bold flex items-center gap-1 cursor-pointer"
                   >
-                    <Plus className="w-2.5 h-2.5" />
-                    <span>عميل غير موجود؟ أنشئه الآن</span>
+                    <Plus className="w-3 h-3" />
+                    <span>عميل جديد</span>
                   </button>
                 </div>
                 <SearchableSelect
@@ -490,10 +490,10 @@ export const QuickCreateModal = ({
                   <button
                     type="button"
                     onClick={() => setActiveTab('plan')}
-                    className="text-[10px] text-indigo-400 hover:text-indigo-300 font-bold flex items-center gap-1 cursor-pointer"
+                    className="text-xs text-indigo-400 hover:text-indigo-300 font-bold flex items-center gap-1 cursor-pointer"
                   >
-                    <Plus className="w-2.5 h-2.5" />
-                    <span>خطة جديدة؟</span>
+                    <Plus className="w-3 h-3" />
+                    <span>خطة جديدة</span>
                   </button>
                 </div>
                 <SearchableSelect
@@ -674,9 +674,9 @@ export const QuickCreateModal = ({
                 <button
                   type="submit"
                   disabled={isSaving}
-                  className="px-6 py-2 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white text-xs font-black shadow-lg shadow-indigo-600/30 cursor-pointer disabled:opacity-50 flex items-center gap-1.5"
+                  className="min-h-[42px] px-6 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs sm:text-sm font-black cursor-pointer disabled:opacity-50 flex items-center gap-1.5"
                 >
-                  {isSaving ? 'جارِ الحفظ...' : 'حفظ الاشتراك الآن'}
+                  {isSaving ? '...' : 'حفظ'}
                 </button>
               </div>
             </form>
@@ -687,11 +687,6 @@ export const QuickCreateModal = ({
           {/* ================================================================ */}
           {activeTab === 'customer' && (
             <form onSubmit={handleSubmitCustomer} className="space-y-3.5">
-              <div className="p-3 rounded-2xl bg-indigo-500/10 border border-indigo-500/20 text-indigo-300 text-xs font-bold flex items-center gap-2">
-                <Sparkles className="w-4 h-4 shrink-0 text-indigo-400" />
-                <span>بعد حفظ العميل، سيتم نقله فوراً لنموذج الاشتراك لتسجيله دون خطوات إضافية.</span>
-              </div>
-
               <div>
                 <label className="block text-[11px] font-black text-slate-300 mb-1">اسم العميل *</label>
                 <input
@@ -758,9 +753,9 @@ export const QuickCreateModal = ({
                 <button
                   type="submit"
                   disabled={isSaving}
-                  className="px-6 py-2 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white text-xs font-black shadow-lg shadow-indigo-600/30 cursor-pointer disabled:opacity-50 flex items-center gap-1.5"
+                  className="min-h-[42px] px-6 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs sm:text-sm font-black cursor-pointer disabled:opacity-50 flex items-center gap-1.5"
                 >
-                  {isSaving ? 'جارِ الحفظ...' : 'حفظ العميل والانتقال للاشتراك'}
+                  {isSaving ? '...' : 'حفظ ومتابعة'}
                 </button>
               </div>
             </form>
@@ -771,11 +766,6 @@ export const QuickCreateModal = ({
           {/* ================================================================ */}
           {activeTab === 'plan' && (
             <form onSubmit={handleSubmitPlan} className="space-y-3.5">
-              <div className="p-3 rounded-2xl bg-indigo-500/10 border border-indigo-500/20 text-indigo-300 text-xs font-bold flex items-center gap-2">
-                <Sparkles className="w-4 h-4 shrink-0 text-indigo-400" />
-                <span>بعد حفظ الخطة، سيتم تحديدها فوراً لتسجيل اشتراكات العملاء عليها.</span>
-              </div>
-
               <div>
                 <label className="block text-[11px] font-black text-slate-300 mb-1">المنصة التابعة لها *</label>
                 <SearchableSelect
@@ -896,9 +886,9 @@ export const QuickCreateModal = ({
                 <button
                   type="submit"
                   disabled={isSaving}
-                  className="px-6 py-2 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white text-xs font-black shadow-lg shadow-indigo-600/30 cursor-pointer disabled:opacity-50 flex items-center gap-1.5"
+                  className="min-h-[42px] px-6 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs sm:text-sm font-black cursor-pointer disabled:opacity-50 flex items-center gap-1.5"
                 >
-                  {isSaving ? 'جارِ الحفظ...' : 'حفظ الخطة والانتقال للاشتراك'}
+                  {isSaving ? '...' : 'حفظ ومتابعة'}
                 </button>
               </div>
             </form>

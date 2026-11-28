@@ -13,6 +13,7 @@ import {
   Copy,
   Check,
   Mail,
+  KeyRound,
   AlertTriangle,
   Plus
 } from 'lucide-react';
@@ -21,6 +22,7 @@ import { PlanModal } from './PlanModal';
 import { PlanMembersModal } from './PlanMembersModal';
 import { InfoTip } from './InfoTip';
 import { PlatformIcon } from './PlatformIcon';
+import { isLatinStart, formatCredentialsSummary } from '../utils/uiFormatters';
 import {
   calculatePlanCostDetails,
   calculateDynamicPlanCoverage,
@@ -37,7 +39,8 @@ export const ServicesView = ({ initialSearch = '', onViewCustomer }) => {
     accounts = [],
     archivePlan,
     deletePlan,
-    getAccountRevenue
+    getAccountRevenue,
+    showToast
   } = useData();
 
   const [selectedFolder, setSelectedFolder] = useState(null);
@@ -63,13 +66,26 @@ export const ServicesView = ({ initialSearch = '', onViewCustomer }) => {
     if (!email) return;
     navigator.clipboard?.writeText(email);
     setCopiedEmailId(planId);
+    showToast?.('تم نسخ الإيميل ✓');
     setTimeout(() => setCopiedEmailId(null), 1500);
+  };
+
+  const handleCopyCredentials = (e, plan) => {
+    e.stopPropagation();
+    const text = formatCredentialsSummary({
+      platformName: plan.platform?.name,
+      planName: plan.name,
+      email: plan.email,
+      password: plan.password
+    });
+    navigator.clipboard?.writeText(text);
+    showToast?.('تم نسخ بيانات الدخول ✓');
   };
 
   const enrichedPlans = useMemo(() => {
     const now = new Date();
     return plans.map((plan) => {
-      const attached = accounts.filter(a => a.servicePlanId === plan.id);
+      const attached = accounts.filter((a) => a.servicePlanId === plan.id);
 
       let activeSeats = 0;
       let totalSeats = 0;
@@ -80,7 +96,7 @@ export const ServicesView = ({ initialSearch = '', onViewCustomer }) => {
       let activeCollected = 0;
       let totalCollected = 0;
 
-      attached.forEach(acc => {
+      attached.forEach((acc) => {
         const seats = parseInt(acc.seatsCount) || 1;
         const rev = getAccountRevenue ? getAccountRevenue(acc) : parseFloat(acc.revenue ?? acc.price ?? 0);
         const isPaid = acc.isPaid !== false;
@@ -156,21 +172,17 @@ export const ServicesView = ({ initialSearch = '', onViewCustomer }) => {
     });
   }, [plans, accounts, platforms, getAccountRevenue]);
 
-  // Global summary metrics for top executive bar
+  // Page-specific operational metrics (no duplicate portfolio cash totals)
   const summaryStats = useMemo(() => {
-    const nonArchived = enrichedPlans.filter(p => !p.isArchived);
+    const nonArchived = enrichedPlans.filter((p) => !p.isArchived);
     let totalCap = 0;
     let usedSeats = 0;
-    let totalCollected = 0;
-    let totalPaidCost = 0;
+    let overbookedCount = 0;
 
-    nonArchived.forEach(p => {
+    nonArchived.forEach((p) => {
       totalCap += p.maxCapacity;
       usedSeats += p.activeSeats;
-      if (p.activeSeats > 0) {
-        totalCollected += p.activeCollected;
-        totalPaidCost += p.operationalCost;
-      }
+      if (p.isOverbooked) overbookedCount++;
     });
 
     const occupancyPct = totalCap > 0 ? Math.min(100, Math.round((usedSeats / totalCap) * 100)) : 0;
@@ -178,16 +190,16 @@ export const ServicesView = ({ initialSearch = '', onViewCustomer }) => {
       activePlansCount: nonArchived.length,
       usedSeats,
       totalCap,
+      freeSeats: Math.max(0, totalCap - usedSeats),
       occupancyPct,
-      totalCollected,
-      netProfit: totalCollected - totalPaidCost
+      overbookedCount
     };
   }, [enrichedPlans]);
 
   const serviceFolders = useMemo(() => {
     const map = {};
 
-    enrichedPlans.forEach(plan => {
+    enrichedPlans.forEach((plan) => {
       const folderKey = plan.platform?.name || 'أخرى';
 
       if (!map[folderKey]) {
@@ -226,11 +238,11 @@ export const ServicesView = ({ initialSearch = '', onViewCustomer }) => {
 
   const currentPlansPool = useMemo(() => {
     if (!selectedFolder) return enrichedPlans;
-    return enrichedPlans.filter(p => p.platform?.name === selectedFolder);
+    return enrichedPlans.filter((p) => p.platform?.name === selectedFolder);
   }, [enrichedPlans, selectedFolder]);
 
   const filteredPlans = useMemo(() => {
-    return currentPlansPool.filter(p => {
+    return currentPlansPool.filter((p) => {
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase();
         const matchName = p.name?.toLowerCase().includes(q);
@@ -248,9 +260,9 @@ export const ServicesView = ({ initialSearch = '', onViewCustomer }) => {
     });
   }, [currentPlansPool, searchQuery, activeFilter]);
 
-  const activePlansCount = currentPlansPool.filter(p => !p.isArchived && (p.activeSeats > 0 || p.totalCount === 0)).length;
-  const expiredPlansCount = currentPlansPool.filter(p => !p.isArchived && p.totalCount > 0 && p.activeSeats === 0).length;
-  const archivedPlansCount = currentPlansPool.filter(p => p.isArchived).length;
+  const activePlansCount = currentPlansPool.filter((p) => !p.isArchived && (p.activeSeats > 0 || p.totalCount === 0)).length;
+  const expiredPlansCount = currentPlansPool.filter((p) => !p.isArchived && p.totalCount > 0 && p.activeSeats === 0).length;
+  const archivedPlansCount = currentPlansPool.filter((p) => p.isArchived).length;
 
   const handleDelete = async (plan) => {
     const msg = plan.totalCount > 0
@@ -268,70 +280,22 @@ export const ServicesView = ({ initialSearch = '', onViewCustomer }) => {
   };
 
   return (
-    <div className="space-y-5">
-      {/* 1. Executive Summary Strip */}
-      {!selectedFolder && (
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-          <div className="kpi-card flex flex-col justify-between">
-            <span className="text-xs sm:text-sm font-bold text-slate-400">الأكونتات النشطة</span>
-            <div className="text-2xl sm:text-3xl font-black font-sans tabular-nums text-white my-1">
-              {summaryStats.activePlansCount}
-              <span className="text-xs font-cairo font-bold text-slate-400 mr-1.5">أكونت</span>
-            </div>
-            <span className="text-xs text-indigo-300 font-bold">{serviceFolders.length} منصات مفعلة</span>
-          </div>
-
-          <div className="kpi-card flex flex-col justify-between">
-            <div className="flex items-center justify-between">
-              <span className="text-xs sm:text-sm font-bold text-slate-400">إشغال المقاعد</span>
-              <span className="text-xs font-sans font-bold text-emerald-400 tabular-nums">%{summaryStats.occupancyPct}</span>
-            </div>
-            <div className="text-2xl sm:text-3xl font-black font-sans tabular-nums text-white my-1">
-              {summaryStats.usedSeats}
-              <span className="text-xs font-cairo font-bold text-slate-400 mr-1.5">من {summaryStats.totalCap}</span>
-            </div>
-            <div className="w-full bg-slate-900 rounded-full h-1.5 overflow-hidden">
-              <div className="bg-indigo-500 h-full rounded-full" style={{ width: `${summaryStats.occupancyPct}%` }} />
-            </div>
-          </div>
-
-          <div className="kpi-card flex flex-col justify-between">
-            <span className="text-xs sm:text-sm font-bold text-slate-400">المحصّل النشط</span>
-            <div className="text-2xl sm:text-3xl font-black font-sans tabular-nums text-white my-1">
-              {summaryStats.totalCollected.toLocaleString()}
-              <span className="text-xs font-cairo font-bold text-slate-400 mr-1">ج.م</span>
-            </div>
-            <span className="text-xs text-slate-400">من العقود الجارية</span>
-          </div>
-
-          <div className="kpi-card flex flex-col justify-between">
-            <span className="text-xs sm:text-sm font-bold text-slate-400">صافي التدفق النشط</span>
-            <div className={`text-2xl sm:text-3xl font-black font-sans tabular-nums my-1 ${
-              summaryStats.netProfit >= 0 ? 'text-emerald-400' : 'text-rose-400'
-            }`}>
-              {summaryStats.netProfit >= 0 ? `+${summaryStats.netProfit.toLocaleString()}` : summaryStats.netProfit.toLocaleString()}
-              <span className="text-xs font-cairo font-bold text-slate-400 mr-1">ج.م</span>
-            </div>
-            <span className="text-xs text-emerald-400 font-bold">بعد خصم المدفوع للمنصات</span>
-          </div>
-        </div>
-      )}
-
-      {/* 2. Toolbar */}
+    <div className="space-y-4">
+      {/* 1. Operational Header Bar (Replaces Duplicate Portfolio Financial Cards) */}
       {selectedFolder ? (
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-2.5 min-w-0">
             <button
               type="button"
               onClick={() => setSelectedFolder(null)}
-              className="touch-target p-2 rounded-xl bg-slate-800 text-slate-300 hover:text-white transition-colors cursor-pointer flex items-center justify-center"
+              className="touch-target p-2 rounded-xl bg-slate-800 text-slate-300 hover:text-white transition-colors cursor-pointer flex items-center justify-center shrink-0"
             >
               <ArrowRight className="w-4.5 h-4.5" />
             </button>
-            <h2 className="text-lg sm:text-xl font-black text-white flex items-center gap-2">
-              <span>{selectedFolder}</span>
-              <span className="text-xs px-2.5 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 font-sans font-bold tabular-nums">
-                {currentPlansPool.filter(p => !p.isArchived).length} أكونت
+            <h2 className="text-lg sm:text-xl font-black text-white flex items-center gap-2 min-w-0">
+              <span dir={isLatinStart(selectedFolder) ? 'ltr' : 'rtl'} className="truncate">{selectedFolder}</span>
+              <span className="text-xs px-2.5 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 font-sans font-bold tabular-nums shrink-0">
+                {currentPlansPool.filter((p) => !p.isArchived).length} أكونت
               </span>
             </h2>
           </div>
@@ -340,7 +304,7 @@ export const ServicesView = ({ initialSearch = '', onViewCustomer }) => {
             <button
               type="button"
               onClick={() => handleDuplicatePlan(currentPlansPool[0])}
-              className="min-h-[40px] px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs sm:text-sm font-black flex items-center gap-2 shadow-md transition-colors cursor-pointer"
+              className="min-h-[40px] px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs sm:text-sm font-black flex items-center gap-2 shadow-md transition-colors cursor-pointer shrink-0"
             >
               <Copy className="w-4 h-4" />
               <span>+ أكونت شقيق</span>
@@ -348,32 +312,48 @@ export const ServicesView = ({ initialSearch = '', onViewCustomer }) => {
           )}
         </div>
       ) : (
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center p-1 bg-slate-900 rounded-2xl border border-slate-800 text-xs sm:text-sm font-bold">
-            <button
-              type="button"
-              onClick={() => setDisplayMode('folders')}
-              className={`min-h-[38px] px-4 py-1.5 rounded-xl transition-colors cursor-pointer flex items-center gap-2 ${
-                displayMode === 'folders'
-                  ? 'bg-indigo-600 text-white font-black shadow-sm'
-                  : 'text-slate-400 hover:text-white'
-              }`}
-            >
-              <Folder className="w-4 h-4" />
-              <span>المجموعات</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setDisplayMode('flat')}
-              className={`min-h-[38px] px-4 py-1.5 rounded-xl transition-colors cursor-pointer flex items-center gap-2 ${
-                displayMode === 'flat'
-                  ? 'bg-indigo-600 text-white font-black shadow-sm'
-                  : 'text-slate-400 hover:text-white'
-              }`}
-            >
-              <LayoutGrid className="w-4 h-4" />
-              <span>كل الأكونتات</span>
-            </button>
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 glass-panel px-4 py-3 rounded-2xl">
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="flex items-center p-1 bg-slate-900 rounded-xl border border-slate-800 text-xs sm:text-sm font-bold">
+              <button
+                type="button"
+                onClick={() => setDisplayMode('folders')}
+                className={`min-h-[36px] px-3.5 py-1.5 rounded-lg transition-colors cursor-pointer flex items-center gap-1.5 ${
+                  displayMode === 'folders'
+                    ? 'bg-indigo-600 text-white font-black shadow-sm'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                <Folder className="w-4 h-4" />
+                <span>المجموعات</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setDisplayMode('flat')}
+                className={`min-h-[36px] px-3.5 py-1.5 rounded-lg transition-colors cursor-pointer flex items-center gap-1.5 ${
+                  displayMode === 'flat'
+                    ? 'bg-indigo-600 text-white font-black shadow-sm'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                <LayoutGrid className="w-4 h-4" />
+                <span>الكل</span>
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 text-xs text-slate-300 font-sans tabular-nums">
+              <span className="px-2.5 py-1 rounded-lg bg-slate-900/90 border border-slate-800">
+                <b className="text-white">{serviceFolders.length}</b> منصات · <b className="text-white">{summaryStats.activePlansCount}</b> أكونت نشط
+              </span>
+              <span className="px-2.5 py-1 rounded-lg bg-slate-900/90 border border-slate-800">
+                إشغال <b className="text-emerald-400">{summaryStats.usedSeats}/{summaryStats.totalCap}</b> ({summaryStats.occupancyPct}%) · <b className="text-indigo-300">{summaryStats.freeSeats}</b> شاغر
+              </span>
+              {summaryStats.overbookedCount > 0 && (
+                <span className="px-2.5 py-1 rounded-lg bg-amber-500/15 border border-amber-500/30 text-amber-300 font-bold">
+                  {summaryStats.overbookedCount} تجاوز سعة
+                </span>
+              )}
+            </div>
           </div>
 
           <button
@@ -383,10 +363,10 @@ export const ServicesView = ({ initialSearch = '', onViewCustomer }) => {
               setEditingPlan(null);
               setIsPlanModalOpen(true);
             }}
-            className="min-h-[40px] px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 hover:text-white text-xs sm:text-sm font-bold flex items-center gap-1.5 cursor-pointer transition-colors"
+            className="min-h-[38px] px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs sm:text-sm font-black flex items-center justify-center gap-1.5 cursor-pointer transition-colors shrink-0"
           >
-            <Plus className="w-4 h-4 text-indigo-400" />
-            <span>خطة / أكونت جديد</span>
+            <Plus className="w-4 h-4" />
+            <span>أكونت جديد</span>
           </button>
         </div>
       )}
@@ -410,10 +390,15 @@ export const ServicesView = ({ initialSearch = '', onViewCustomer }) => {
               >
                 <div className="space-y-3">
                   <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-3 min-w-0">
+                    <div className="flex items-center gap-3 min-w-0 flex-1">
                       <PlatformIcon name={folder.name} color={folder.platform?.color || '#6366f1'} size="lg" />
-                      <div className="min-w-0">
-                        <h3 className="text-base sm:text-lg font-black text-white truncate group-hover:text-indigo-300 transition-colors">
+                      <div className="min-w-0 flex-1">
+                        <h3
+                          dir={isLatinStart(folder.name) ? 'ltr' : 'rtl'}
+                          className={`text-base sm:text-lg font-black text-white truncate group-hover:text-indigo-300 transition-colors ${
+                            isLatinStart(folder.name) ? 'text-right' : ''
+                          }`}
+                        >
                           {folder.name}
                         </h3>
                         <span className="text-xs text-slate-400 font-bold block font-sans tabular-nums">
@@ -424,12 +409,12 @@ export const ServicesView = ({ initialSearch = '', onViewCustomer }) => {
 
                     <div className="flex items-center gap-1.5 shrink-0">
                       {folder.overbookedPlansCount > 0 && (
-                        <span className="text-xs px-2.5 py-1 rounded-full font-bold bg-amber-500/15 text-amber-300 border border-amber-500/30">
-                          ⚠️ فائض
+                        <span className="text-xs px-2 py-0.5 rounded-full font-bold bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                          فائض
                         </span>
                       )}
-                      <span className="text-xs px-2.5 py-1 rounded-full font-bold bg-emerald-500/12 text-emerald-300 border border-emerald-500/25 font-sans tabular-nums">
-                        {folder.activeMembersCount} من {folder.totalCapacity}
+                      <span className="text-xs px-2.5 py-1 rounded-full font-bold bg-emerald-500/12 text-emerald-300 border border-emerald-500/25 font-sans tabular-nums whitespace-nowrap">
+                        {folder.activeMembersCount} / {folder.totalCapacity}
                       </span>
                     </div>
                   </div>
@@ -443,12 +428,12 @@ export const ServicesView = ({ initialSearch = '', onViewCustomer }) => {
                   </div>
 
                   <div className="flex flex-wrap gap-1.5">
-                    {folder.plans.filter(p => !p.isArchived).map(p => (
+                    {folder.plans.filter((p) => !p.isArchived).map((p) => (
                       <span
                         key={p.id}
                         className="text-xs px-2.5 py-1 rounded-lg bg-slate-900/90 text-slate-200 border border-slate-800 flex items-center gap-1.5"
                       >
-                        <span className="font-semibold">{p.name}</span>
+                        <span dir={isLatinStart(p.name) ? 'ltr' : 'rtl'} className="font-semibold">{p.name}</span>
                         <span className="text-indigo-400 font-sans font-bold tabular-nums">({p.activeSeats}/{p.maxCapacity})</span>
                       </span>
                     ))}
@@ -457,11 +442,11 @@ export const ServicesView = ({ initialSearch = '', onViewCustomer }) => {
 
                 <div className="pt-3 border-t border-slate-800/80 flex items-center justify-between">
                   <div className="flex items-center gap-2 font-sans tabular-nums">
-                    <span className="text-xs text-slate-400 font-cairo">صافي الربح:</span>
-                    <span className={`text-base font-black ${isProfitable ? 'text-emerald-400' : 'text-rose-400'}`}>
+                    <span className="text-xs text-slate-400 font-cairo">الصافي:</span>
+                    <span className={`text-base font-black whitespace-nowrap ${isProfitable ? 'text-emerald-400' : 'text-rose-400'}`}>
                       {isProfitable ? `+${folder.totalNetProfit.toLocaleString()}` : folder.totalNetProfit.toLocaleString()} ج.م
                     </span>
-                    <InfoTip text={`التدفق النقدي حتى اليوم: ${folder.totalNetProfit.toLocaleString()} ج.م • الصافي المضمون بنهاية العقود: ${folder.totalFullTermProfit.toLocaleString()} ج.م`} />
+                    <InfoTip text={`التدفق النقدي حتى اليوم: ${folder.totalNetProfit.toLocaleString()} ج.م · الصافي بنهاية العقود: ${folder.totalFullTermProfit.toLocaleString()} ج.م`} />
                   </div>
 
                   <div className="flex items-center gap-1 text-xs sm:text-sm font-bold text-indigo-400 group-hover:translate-x-[-3px] transition-transform">
@@ -490,7 +475,7 @@ export const ServicesView = ({ initialSearch = '', onViewCustomer }) => {
                   activeFilter === 'all' ? 'bg-indigo-600 text-white font-black shadow-sm' : 'text-slate-400 hover:text-white'
                 }`}
               >
-                الكل ({currentPlansPool.filter(p => !p.isArchived).length})
+                الكل ({currentPlansPool.filter((p) => !p.isArchived).length})
               </button>
 
               <button
@@ -543,7 +528,7 @@ export const ServicesView = ({ initialSearch = '', onViewCustomer }) => {
 
           {filteredPlans.length === 0 ? (
             <div className="glass-panel p-12 text-center text-slate-400 text-sm font-bold">
-              لا توجد أكونتات مطابقة للبحث
+              لا توجد أكونتات مطابقة
             </div>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -555,12 +540,12 @@ export const ServicesView = ({ initialSearch = '', onViewCustomer }) => {
                 const seatFillPct = plan.maxCapacity > 0 ? Math.min(100, Math.round((plan.activeSeats / plan.maxCapacity) * 100)) : 0;
 
                 const detailedTooltip = plan.totalCount === 0
-                  ? `لم يبدأ الصرف بعد (0 مشتركين) • سعر البيع: ${plan.salePriceLabel || '—'}`
+                  ? `لم يبدأ الصرف بعد · سعر البيع: ${plan.salePriceLabel || '—'}`
                   : [
                       `بداية الأكونت: ${plan.planExpiry?.startDate || '—'}`,
                       `المدفوع حتى اليوم: ${plan.operationalCost.toLocaleString()} ج.م (${plan.costDetails?.cyclesElapsed || 0} دورات × ${(plan.costDetails?.costPerCycle || 0).toLocaleString()})`,
                       isMonthlyCoveringLongTerm
-                        ? `التزام كامل مدة العقود (${plan.coverage?.activeCyclesNeeded || 1} ش): ${plan.fullTermCost.toLocaleString()} ج.م • الصافي النهائي المضمون: ${plan.fullTermNetProfit >= 0 ? '+' : ''}${plan.fullTermNetProfit.toLocaleString()} ج.م`
+                        ? `التزام كامل مدة العقود (${plan.coverage?.activeCyclesNeeded || 1} ش): ${plan.fullTermCost.toLocaleString()} ج.م · الصافي النهائي: ${plan.fullTermNetProfit >= 0 ? '+' : ''}${plan.fullTermNetProfit.toLocaleString()} ج.م`
                         : null,
                       plan.salePriceLabel ? `سعر المقعد: ${plan.salePriceLabel}` : null
                     ].filter(Boolean).join(' | ');
@@ -575,41 +560,46 @@ export const ServicesView = ({ initialSearch = '', onViewCustomer }) => {
                     <div className="space-y-3">
                       {/* Header */}
                       <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-3 min-w-0">
+                        <div className="flex items-center gap-3 min-w-0 flex-1">
                           <PlatformIcon name={plan.platform?.name || plan.name} color={plan.platform?.color || '#6366f1'} size="lg" />
-                          <div className="min-w-0">
+                          <div className="min-w-0 flex-1">
                             <div className="flex items-center gap-1.5">
-                              <h3 className="text-sm sm:text-base font-black text-white truncate">{plan.name}</h3>
+                              <h3
+                                dir={isLatinStart(plan.name) ? 'ltr' : 'rtl'}
+                                className="text-sm sm:text-base font-black text-white truncate"
+                              >
+                                {plan.name}
+                              </h3>
                               <InfoTip text={detailedTooltip} />
                             </div>
-                            <span className="text-xs text-slate-400 font-sans tabular-nums font-bold block">
+                            <span className="text-xs text-slate-400 font-sans tabular-nums font-bold block whitespace-nowrap">
                               {(plan.costDetails?.costPerCycle || 0).toLocaleString()} ج.م / {cycleShort}
                             </span>
                           </div>
                         </div>
 
                         {plan.isArchived ? (
-                          <span className="text-xs px-2.5 py-1 rounded-full font-bold bg-slate-800 text-slate-300">مؤرشف</span>
+                          <span className="text-xs px-2.5 py-1 rounded-full font-bold bg-slate-800 text-slate-300 shrink-0">مؤرشف</span>
                         ) : plan.isOverbooked ? (
                           <button
                             type="button"
                             onClick={() => setViewingMembersPlan(plan)}
-                            className="text-xs px-3 py-1 rounded-full font-bold bg-amber-500/20 text-amber-300 border border-amber-500/40 flex items-center gap-1 cursor-pointer hover:bg-amber-500/30 shrink-0"
+                            className="text-xs px-2.5 py-1 rounded-full font-bold bg-amber-500/20 text-amber-300 border border-amber-500/40 flex items-center gap-1 cursor-pointer hover:bg-amber-500/30 shrink-0 whitespace-nowrap"
                           >
                             <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-                            <span>{plan.activeSeats} من {plan.maxCapacity}</span>
+                            <span>{plan.activeSeats} / {plan.maxCapacity}</span>
                           </button>
                         ) : allExpired ? (
                           <span className="text-xs px-2.5 py-1 rounded-full font-bold bg-rose-500/15 text-rose-300 border border-rose-500/30 shrink-0">
                             منتهي
                           </span>
                         ) : (
-                          <span className={`text-xs px-3 py-1 rounded-full font-bold border shrink-0 ${
+                          <span className={`text-xs px-2.5 py-1 rounded-full font-bold border shrink-0 font-sans tabular-nums whitespace-nowrap ${
                             plan.activeSeats === 0
                               ? 'bg-slate-900 text-slate-400 border-slate-800'
                               : 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
                           }`}>
-                            {plan.activeSeats} من {plan.maxCapacity}
+                            {plan.activeSeats} / {plan.maxCapacity}
                           </span>
                         )}
                       </div>
@@ -624,22 +614,35 @@ export const ServicesView = ({ initialSearch = '', onViewCustomer }) => {
                         />
                       </div>
 
-                      {/* Copyable Master Email Reference */}
-                      <div
-                        onClick={(e) => handleCopyEmail(e, plan.id, plan.email)}
-                        title={plan.email ? 'اضغط لنسخ الإيميل' : 'بدون إيميل مرجعي'}
-                        className={`px-3 py-2 rounded-xl border flex items-center justify-between gap-2 text-xs font-mono ${
-                          plan.email
-                            ? 'bg-slate-900/90 border-slate-800 hover:border-indigo-500/40 text-indigo-200 cursor-pointer'
-                            : 'bg-slate-900/40 border-slate-800/60 text-slate-500'
-                        }`}
-                      >
-                        <div className="flex items-center gap-2 truncate" dir="ltr">
-                          <Mail className="w-4 h-4 text-indigo-400 shrink-0" />
-                          <span className="truncate">{plan.email || 'بدون إيميل مرجعي'}</span>
+                      {/* Copyable Master Email + 1-Click Credentials Copy */}
+                      <div className="flex items-center gap-1.5">
+                        <div
+                          onClick={(e) => handleCopyEmail(e, plan.id, plan.email)}
+                          title={plan.email ? 'نسخ الإيميل' : 'بدون إيميل مرجعي'}
+                          className={`flex-1 min-w-0 px-3 py-2 rounded-xl border flex items-center justify-between gap-2 text-xs font-mono ${
+                            plan.email
+                              ? 'bg-slate-900/90 border-slate-800 hover:border-indigo-500/40 text-indigo-200 cursor-pointer'
+                              : 'bg-slate-900/40 border-slate-800/60 text-slate-500'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2 truncate" dir="ltr">
+                            <Mail className="w-4 h-4 text-indigo-400 shrink-0" />
+                            <span className="truncate">{plan.email || 'بدون إيميل'}</span>
+                          </div>
+                          {copiedEmailId === plan.id && (
+                            <Check className="w-4 h-4 text-emerald-400 shrink-0" />
+                          )}
                         </div>
-                        {copiedEmailId === plan.id && (
-                          <Check className="w-4 h-4 text-emerald-400 shrink-0" />
+
+                        {(plan.email || plan.password) && (
+                          <button
+                            type="button"
+                            onClick={(e) => handleCopyCredentials(e, plan)}
+                            title="نسخ بيانات الدخول (الإيميل + كلمة المرور)"
+                            className="h-[34px] px-2.5 rounded-xl bg-slate-900 border border-slate-800 hover:border-indigo-500/40 text-slate-300 hover:text-indigo-300 flex items-center justify-center cursor-pointer shrink-0 transition-colors"
+                          >
+                            <KeyRound className="w-3.5 h-3.5" />
+                          </button>
                         )}
                       </div>
 
@@ -647,46 +650,43 @@ export const ServicesView = ({ initialSearch = '', onViewCustomer }) => {
                       <div className="grid grid-cols-3 gap-2 pt-0.5 text-center font-sans tabular-nums">
                         <div className="p-2.5 rounded-xl bg-slate-900/75 border border-slate-800/80">
                           <span className="text-[11px] text-slate-400 font-cairo block mb-0.5">المحصّل</span>
-                          <span className="text-sm sm:text-base font-black text-white">
+                          <span className="text-sm sm:text-base font-black text-white whitespace-nowrap">
                             {plan.relevantRevenue.toLocaleString()}
                           </span>
                         </div>
 
                         <div className="p-2.5 rounded-xl bg-slate-900/75 border border-slate-800/80">
                           <span className="text-[11px] text-slate-400 font-cairo block mb-0.5">المدفوع</span>
-                          <span className="text-sm sm:text-base font-black text-amber-300">
+                          <span className="text-sm sm:text-base font-black text-amber-300 whitespace-nowrap">
                             {plan.operationalCost.toLocaleString()}
                           </span>
                         </div>
 
                         <div className="p-2.5 rounded-xl bg-slate-900/75 border border-slate-800/80">
                           <span className="text-[11px] text-slate-400 font-cairo block mb-0.5">الصافي</span>
-                          <span className={`text-sm sm:text-base font-black ${isProfitable ? 'text-emerald-400' : 'text-rose-400'}`}>
+                          <span className={`text-sm sm:text-base font-black whitespace-nowrap ${isProfitable ? 'text-emerald-400' : 'text-rose-400'}`}>
                             {isProfitable ? `+${plan.netProfit.toLocaleString()}` : plan.netProfit.toLocaleString()}
                           </span>
                         </div>
                       </div>
 
-                      {/* Coverage & End-of-Term Status */}
-                      {plan.totalCount > 0 && (
+                      {/* Actionable Status Line ONLY when needed (No "✓ الأرباح مغطاة" fluff) */}
+                      {plan.totalCount > 0 && (plan.unpaidCount > 0 || plan.fullTermRatio < 100 || isMonthlyCoveringLongTerm) && (
                         <div className="flex items-center justify-between text-xs px-1 flex-wrap gap-1">
-                          <span className="text-slate-400 flex items-center gap-1">
-                            {plan.unpaidCount > 0 ? (
-                              <span className="text-rose-400 font-bold">
-                                ⚠️ {plan.unpaidCount} غير مسدد ({plan.unpaidAmount.toLocaleString()} ج.م)
-                              </span>
-                            ) : plan.fullTermRatio >= 100 ? (
-                              <span className="text-emerald-400 font-bold">
-                                ✓ الأرباح مغطاة ({plan.fullTermRatio}%)
-                              </span>
-                            ) : (
-                              <span className="text-amber-400 font-bold">
-                                تغطية: %{plan.fullTermRatio}
-                              </span>
-                            )}
-                          </span>
+                          {plan.unpaidCount > 0 ? (
+                            <span className="text-rose-400 font-bold">
+                              {plan.unpaidCount} غير مسدد ({plan.unpaidAmount.toLocaleString()} ج.م)
+                            </span>
+                          ) : plan.fullTermRatio < 100 ? (
+                            <span className="text-amber-400 font-bold font-sans tabular-nums">
+                              تغطية التكلفة: %{plan.fullTermRatio}
+                            </span>
+                          ) : (
+                            <span />
+                          )}
+
                           {isMonthlyCoveringLongTerm && (
-                            <span className={`font-sans tabular-nums font-bold ${plan.fullTermNetProfit >= 0 ? 'text-indigo-300' : 'text-rose-400'}`}>
+                            <span className={`font-sans tabular-nums font-bold whitespace-nowrap ${plan.fullTermNetProfit >= 0 ? 'text-indigo-300' : 'text-rose-400'}`}>
                               نهاية المدة: {plan.fullTermNetProfit >= 0 ? '+' : ''}{plan.fullTermNetProfit.toLocaleString()}
                             </span>
                           )}

@@ -1,53 +1,60 @@
-import React, { useState, useMemo } from 'react';
-import { 
-  Settings, 
-  Layers, 
-  Briefcase, 
-  Building2, 
-  Bell, 
-  ShieldCheck, 
-  LogOut, 
-  Plus, 
-  Trash2, 
-  Edit3, 
-  X, 
-  Cloud, 
-  Download, 
-  ChevronDown, 
-  ChevronUp, 
+import React, { useState, useMemo, useEffect } from 'react';
+import {
+  Layers,
+  Briefcase,
+  Building2,
+  Bell,
+  ShieldCheck,
+  LogOut,
+  Plus,
+  Trash2,
+  Edit3,
+  X,
+  Cloud,
+  Download,
+  ChevronDown,
+  ChevronUp,
   Key,
   Palette,
   Eye,
   EyeOff,
-  Zap
+  Zap,
+  MessageCircle,
+  RotateCcw,
+  Check
 } from 'lucide-react';
 import { useData } from '../context/DataContext';
 import { getSavedFirebaseConfig, saveFirebaseConfig } from '../services/firebase';
 import { ModalSheet } from './ModalSheet';
 import { PlatformIcon } from './PlatformIcon';
+import { DEFAULT_WHATSAPP_TEMPLATES, isLatinStart } from '../utils/uiFormatters';
+
+const TEMPLATE_VARIABLES = ['{العميل}', '{المنصة}', '{تاريخ_الانتهاء}', '{المبلغ}'];
 
 export const SettingsView = () => {
-  const { 
-    platforms = [], 
-    savePlatform, 
-    deletePlatform, 
+  const {
+    platforms = [],
+    savePlatform,
+    deletePlatform,
     togglePlatformVisibility,
     cleanupDuplicatePlatforms,
-    currentUser, 
+    currentUser,
     logout,
     plans = [],
     accounts = [],
     customers = [],
     jobTitles: ctxJobs = [],
     workplaces: ctxWorks = [],
+    whatsappTemplates = DEFAULT_WHATSAPP_TEMPLATES,
     saveJobTitles,
-    saveWorkplaces
+    saveWorkplaces,
+    saveWhatsappTemplates,
+    showToast
   } = useData();
 
-  const [activeTab, setActiveTab] = useState('platforms'); // 'platforms' | 'lookups' | 'preferences' | 'cloud'
+  const [activeTab, setActiveTab] = useState('platforms'); // 'platforms' | 'whatsapp' | 'lookups' | 'preferences' | 'cloud'
   const [platformViewMode, setPlatformViewMode] = useState('unique'); // 'unique' | 'all' | 'hidden'
   const [isCleaning, setIsCleaning] = useState(false);
-  const [cleanupMessage, setCleanupMessage] = useState(null);
 
   // Platform Modal state
   const [isPlatformModalOpen, setIsPlatformModalOpen] = useState(false);
@@ -55,7 +62,20 @@ export const SettingsView = () => {
   const [platformName, setPlatformName] = useState('');
   const [platformColor, setPlatformColor] = useState('#6366f1');
 
-  // Lookups state synced with DataContext & localStorage
+  // WhatsApp Templates state
+  const [templatesDraft, setTemplatesDraft] = useState({
+    ...DEFAULT_WHATSAPP_TEMPLATES,
+    ...whatsappTemplates
+  });
+
+  useEffect(() => {
+    setTemplatesDraft({
+      ...DEFAULT_WHATSAPP_TEMPLATES,
+      ...whatsappTemplates
+    });
+  }, [whatsappTemplates]);
+
+  // Lookups state
   const jobs = ctxJobs && ctxJobs.length > 0 ? ctxJobs : ['مستشار', 'محامي', 'باحث أكاديمي', 'مهندس برمجيات', 'طبيب', 'مدير أعمال', 'محاسب قانوني'];
   const workplaces = ctxWorks && ctxWorks.length > 0 ? ctxWorks : ['هيئة قضايا الدولة', 'مجلس الدولة', 'النيابة العامة', 'جامعة القاهرة', 'وزارة العدل', 'مكتب استشارات'];
 
@@ -70,17 +90,15 @@ export const SettingsView = () => {
   const [showAdvancedFirebase, setShowAdvancedFirebase] = useState(false);
   const [firebaseConfig, setFirebaseConfig] = useState(getSavedFirebaseConfig());
 
-  // Distinct Unique Platforms list
   const uniquePlatforms = useMemo(() => {
     const map = {};
-    platforms.forEach(p => {
+    platforms.forEach((p) => {
       const key = (p.name || '').trim().toLowerCase();
-      // Keep the one with linked plans if duplicate
       if (!map[key]) {
         map[key] = p;
       } else {
-        const existingPlansCount = plans.filter(pl => pl.platformId === map[key].id).length;
-        const currentPlansCount = plans.filter(pl => pl.platformId === p.id).length;
+        const existingPlansCount = plans.filter((pl) => pl.platformId === map[key].id).length;
+        const currentPlansCount = plans.filter((pl) => pl.platformId === p.id).length;
         if (currentPlansCount > existingPlansCount) {
           map[key] = p;
         }
@@ -89,37 +107,27 @@ export const SettingsView = () => {
     return Object.values(map);
   }, [platforms, plans]);
 
-  // Count detected duplicates
   const duplicateCount = platforms.length - uniquePlatforms.length;
 
-  // Filtered platforms for display
   const displayedPlatforms = useMemo(() => {
     if (platformViewMode === 'unique') return uniquePlatforms;
-    if (platformViewMode === 'hidden') return platforms.filter(p => p.isHidden);
+    if (platformViewMode === 'hidden') return platforms.filter((p) => p.isHidden);
     return platforms;
   }, [platformViewMode, uniquePlatforms, platforms]);
 
-  // Execute Cleanup
   const handleRunCleanup = async () => {
     if (!cleanupDuplicatePlatforms) return;
     setIsCleaning(true);
-    setCleanupMessage(null);
     try {
       const deleted = await cleanupDuplicatePlatforms();
-      setCleanupMessage({
-        type: 'success',
-        text: deleted > 0 
-          ? `تم بنجاح حذف ودمج ${deleted} منصة مكررة وتوحيد كافة الخطط على المنصات الأساسية!`
-          : 'جميع المنصات موحدة بالفعل ولا توجد سجلات مكررة.'
-      });
+      showToast?.(deleted > 0 ? `تم دمج ${deleted} منصة مكررة ✓` : 'لا توجد منصات مكررة');
     } catch (err) {
-      setCleanupMessage({ type: 'error', text: 'حدث خطأ: ' + err.message });
+      alert('خطأ: ' + err.message);
     } finally {
       setIsCleaning(false);
     }
   };
 
-  // Save Platform
   const handleSavePlatform = async (e) => {
     e.preventDefault();
     if (!platformName.trim()) return;
@@ -135,60 +143,63 @@ export const SettingsView = () => {
     setEditingPlatform(null);
     setPlatformName('');
     setIsPlatformModalOpen(false);
+    showToast?.('تم حفظ المنصة ✓');
   };
 
-  // Add/Remove Job Title
+  const handleSaveTemplates = async () => {
+    if (saveWhatsappTemplates) {
+      await saveWhatsappTemplates(templatesDraft);
+    }
+    showToast?.('تم حفظ قوالب الواتساب ✓');
+  };
+
+  const handleResetTemplates = async () => {
+    setTemplatesDraft(DEFAULT_WHATSAPP_TEMPLATES);
+    if (saveWhatsappTemplates) {
+      await saveWhatsappTemplates(DEFAULT_WHATSAPP_TEMPLATES);
+    }
+    showToast?.('تمت استعادة القوالب الافتراضية');
+  };
+
+  const insertVariableIntoTemplate = (key, variable) => {
+    setTemplatesDraft((prev) => ({
+      ...prev,
+      [key]: `${prev[key] || ''}${prev[key]?.endsWith(' ') || !prev[key] ? '' : ' '}${variable}`
+    }));
+  };
+
   const handleAddJob = async (e) => {
     e.preventDefault();
     if (!newJob.trim() || jobs.includes(newJob.trim())) return;
     const updated = [...jobs, newJob.trim()];
-    if (saveJobTitles) {
-      await saveJobTitles(updated);
-    } else {
-      localStorage.setItem('submaster_job_titles', JSON.stringify(updated));
-    }
+    if (saveJobTitles) await saveJobTitles(updated);
     setNewJob('');
   };
 
   const handleRemoveJob = async (j) => {
-    const updated = jobs.filter(item => item !== j);
-    if (saveJobTitles) {
-      await saveJobTitles(updated);
-    } else {
-      localStorage.setItem('submaster_job_titles', JSON.stringify(updated));
-    }
+    const updated = jobs.filter((item) => item !== j);
+    if (saveJobTitles) await saveJobTitles(updated);
   };
 
-  // Add/Remove Workplace
   const handleAddWork = async (e) => {
     e.preventDefault();
     if (!newWork.trim() || workplaces.includes(newWork.trim())) return;
     const updated = [...workplaces, newWork.trim()];
-    if (saveWorkplaces) {
-      await saveWorkplaces(updated);
-    } else {
-      localStorage.setItem('submaster_workplaces', JSON.stringify(updated));
-    }
+    if (saveWorkplaces) await saveWorkplaces(updated);
     setNewWork('');
   };
 
   const handleRemoveWork = async (w) => {
-    const updated = workplaces.filter(item => item !== w);
-    if (saveWorkplaces) {
-      await saveWorkplaces(updated);
-    } else {
-      localStorage.setItem('submaster_workplaces', JSON.stringify(updated));
-    }
+    const updated = workplaces.filter((item) => item !== w);
+    if (saveWorkplaces) await saveWorkplaces(updated);
   };
 
-  // Save Preferences
   const handleSavePreferences = () => {
     localStorage.setItem('submaster_currency', currency);
     localStorage.setItem('submaster_alert_days', alertDays);
-    alert('تم حفظ التفضيلات بنجاح!');
+    showToast?.('تم حفظ التفضيلات ✓');
   };
 
-  // Export JSON backup
   const handleExportBackup = () => {
     const bundle = {
       platforms,
@@ -197,13 +208,14 @@ export const SettingsView = () => {
       customers,
       jobTitles: jobs,
       workplaces,
+      whatsappTemplates: templatesDraft,
       exportDate: new Date().toISOString()
     };
     const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `submaster_full_backup_${new Date().toISOString().split('T')[0]}.json`;
+    a.download = `submaster_backup_${new Date().toISOString().split('T')[0]}.json`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -211,56 +223,32 @@ export const SettingsView = () => {
   const colorPresets = ['#6366f1', '#ec4899', '#f59e0b', '#10b981', '#06b6d4', '#8b5cf6', '#ea580c', '#3b82f6'];
 
   return (
-    <div className="space-y-6 max-w-7xl mx-auto">
-      {/* Settings Navigation Tabs (Full-width & Comfortable Typography) */}
-      <div className="flex items-center p-1.5 bg-slate-900 rounded-2xl border border-slate-800 text-xs sm:text-sm font-bold overflow-x-auto no-scrollbar">
-        <button
-          onClick={() => setActiveTab('platforms')}
-          className={`flex-1 min-w-[130px] py-2.5 px-4 rounded-xl transition-all flex items-center justify-center gap-2 cursor-pointer ${
-            activeTab === 'platforms'
-              ? 'bg-indigo-600 text-white shadow-md font-black'
-              : 'text-slate-400 hover:text-white'
-          }`}
-        >
-          <Layers className="w-4 h-4" />
-          <span>المنصات والخدمات ({uniquePlatforms.length})</span>
-        </button>
-
-        <button
-          onClick={() => setActiveTab('lookups')}
-          className={`flex-1 min-w-[130px] py-2.5 px-4 rounded-xl transition-all flex items-center justify-center gap-2 cursor-pointer ${
-            activeTab === 'lookups'
-              ? 'bg-indigo-600 text-white shadow-md font-black'
-              : 'text-slate-400 hover:text-white'
-          }`}
-        >
-          <Briefcase className="w-4 h-4" />
-          <span>الوظائف وجهات العمل</span>
-        </button>
-
-        <button
-          onClick={() => setActiveTab('preferences')}
-          className={`flex-1 min-w-[130px] py-2.5 px-4 rounded-xl transition-all flex items-center justify-center gap-2 cursor-pointer ${
-            activeTab === 'preferences'
-              ? 'bg-indigo-600 text-white shadow-md font-black'
-              : 'text-slate-400 hover:text-white'
-          }`}
-        >
-          <Bell className="w-4 h-4" />
-          <span>التنبيهات والعملة</span>
-        </button>
-
-        <button
-          onClick={() => setActiveTab('cloud')}
-          className={`flex-1 min-w-[130px] py-2.5 px-4 rounded-xl transition-all flex items-center justify-center gap-2 cursor-pointer ${
-            activeTab === 'cloud'
-              ? 'bg-indigo-600 text-white shadow-md font-black'
-              : 'text-slate-400 hover:text-white'
-          }`}
-        >
-          <Cloud className="w-4 h-4" />
-          <span>الحساب والمزامنة</span>
-        </button>
+    <div className="space-y-5 max-w-7xl mx-auto">
+      {/* Settings Navigation Tabs */}
+      <div className="flex items-center p-1 bg-slate-900 rounded-2xl border border-slate-800 text-xs sm:text-sm font-bold overflow-x-auto no-scrollbar">
+        {[
+          { id: 'platforms', label: `المنصات (${uniquePlatforms.length})`, icon: Layers },
+          { id: 'whatsapp', label: 'قوالب الواتساب', icon: MessageCircle },
+          { id: 'lookups', label: 'الوظائف والجهات', icon: Briefcase },
+          { id: 'preferences', label: 'التفضيلات', icon: Bell },
+          { id: 'cloud', label: 'الحساب السحابي', icon: Cloud }
+        ].map((t) => {
+          const Icon = t.icon;
+          return (
+            <button
+              key={t.id}
+              onClick={() => setActiveTab(t.id)}
+              className={`flex-1 min-w-[120px] py-2 px-3.5 rounded-xl transition-all flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap ${
+                activeTab === t.id
+                  ? 'bg-indigo-600 text-white shadow-sm font-black'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              <Icon className="w-4 h-4 shrink-0" />
+              <span>{t.label}</span>
+            </button>
+          );
+        })}
       </div>
 
       {/* ============================================================== */}
@@ -268,25 +256,12 @@ export const SettingsView = () => {
       {/* ============================================================== */}
       {activeTab === 'platforms' && (
         <div className="space-y-4">
-          {/* Cleanup Status Banner */}
-          {cleanupMessage && (
-            <div className={`p-4 rounded-2xl flex items-center justify-between border ${
-              cleanupMessage.type === 'success' 
-                ? 'bg-emerald-950/40 border-emerald-500/30 text-emerald-300' 
-                : 'bg-rose-950/40 border-rose-500/30 text-rose-300'
-            }`}>
-              <span className="text-xs font-bold">{cleanupMessage.text}</span>
-              <button onClick={() => setCleanupMessage(null)} className="text-xs underline cursor-pointer">إغلاق</button>
-            </div>
-          )}
-
-          {/* Action Row: Auto Cleanup & Add Platform & Filter */}
           <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
             <div className="flex items-center p-0.5 bg-slate-900 rounded-xl border border-slate-800 text-xs font-bold">
               <button
                 onClick={() => setPlatformViewMode('unique')}
                 className={`px-3 py-1.5 rounded-lg transition-all cursor-pointer ${
-                  platformViewMode === 'unique' ? 'bg-indigo-600 text-white shadow-sm' : 'text-slate-400 hover:text-white'
+                  platformViewMode === 'unique' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-white'
                 }`}
               >
                 الفريدة ({uniquePlatforms.length})
@@ -294,7 +269,7 @@ export const SettingsView = () => {
               <button
                 onClick={() => setPlatformViewMode('all')}
                 className={`px-3 py-1.5 rounded-lg transition-all cursor-pointer ${
-                  platformViewMode === 'all' ? 'bg-indigo-600 text-white shadow-sm' : 'text-slate-400 hover:text-white'
+                  platformViewMode === 'all' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-white'
                 }`}
               >
                 الكل ({platforms.length})
@@ -302,24 +277,22 @@ export const SettingsView = () => {
               <button
                 onClick={() => setPlatformViewMode('hidden')}
                 className={`px-3 py-1.5 rounded-lg transition-all cursor-pointer ${
-                  platformViewMode === 'hidden' ? 'bg-indigo-600 text-white shadow-sm' : 'text-slate-400 hover:text-white'
+                  platformViewMode === 'hidden' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-white'
                 }`}
               >
-                المخفية من القوائم
+                المخفية
               </button>
             </div>
 
             <div className="flex items-center gap-2">
-              {/* One Click Cloud Cleanup Button */}
               {duplicateCount > 0 && (
                 <button
                   onClick={handleRunCleanup}
                   disabled={isCleaning}
                   className="px-3.5 py-2 bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/30 rounded-xl text-xs font-black flex items-center gap-1.5 cursor-pointer transition-all disabled:opacity-50"
-                  title="دمج وحذف السجلات المكررة من فايربيس"
                 >
                   <Zap className="w-4 h-4 text-amber-400" />
-                  <span>{isCleaning ? 'جارِ الدمج...' : `تنظيف ودمج ${duplicateCount} مكرر`}</span>
+                  <span>{isCleaning ? '...' : `دمج ${duplicateCount} مكرر`}</span>
                 </button>
               )}
 
@@ -330,18 +303,17 @@ export const SettingsView = () => {
                   setPlatformColor('#6366f1');
                   setIsPlatformModalOpen(true);
                 }}
-                className="px-4 py-2 bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white rounded-xl text-xs md:text-sm font-black flex items-center gap-1.5 shadow-md cursor-pointer"
+                className="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs sm:text-sm font-black flex items-center gap-1.5 cursor-pointer"
               >
                 <Plus className="w-4 h-4" />
-                <span>إضافة منصة</span>
+                <span>منصة جديدة</span>
               </button>
             </div>
           </div>
 
-          {/* Platforms Grid */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
             {displayedPlatforms.map((plat) => {
-              const platPlans = plans.filter(p => p.platformId === plat.id);
+              const platPlans = plans.filter((p) => p.platformId === plat.id);
               const isHidden = !!plat.isHidden;
 
               return (
@@ -351,33 +323,32 @@ export const SettingsView = () => {
                     isHidden ? 'opacity-60 bg-slate-950/60 border-dashed' : 'hover:border-slate-700'
                   }`}
                 >
-                  <div className="flex items-center gap-3">
+                  <div className="flex items-center gap-3 min-w-0">
                     <PlatformIcon name={plat.name} color={plat.color || '#6366f1'} size="lg" />
-                    <div>
+                    <div className="min-w-0">
                       <h4 className="text-sm font-black text-white flex items-center gap-1.5">
-                        <span>{plat.name}</span>
+                        <span dir={isLatinStart(plat.name) ? 'ltr' : 'rtl'} className="truncate">{plat.name}</span>
                         {isHidden && (
-                          <span className="text-[9px] px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-300 font-bold">
+                          <span className="text-[9px] px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-300 font-bold shrink-0">
                             مخفية
                           </span>
                         )}
                       </h4>
-                      <span className="text-xs text-slate-400 font-sans font-bold block">
-                        {platPlans.length} خطط اشتراك مسجلة
+                      <span className="text-xs text-slate-400 font-sans font-bold tabular-nums block">
+                        {platPlans.length} أكونت
                       </span>
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-1">
-                    {/* Toggle Visibility in Dropdown List */}
+                  <div className="flex items-center gap-1 shrink-0">
                     <button
                       onClick={() => togglePlatformVisibility(plat.id, !isHidden)}
                       className={`p-2 rounded-xl transition-colors cursor-pointer ${
-                        isHidden 
-                          ? 'text-rose-400 bg-rose-500/10 hover:bg-rose-500/20' 
+                        isHidden
+                          ? 'text-rose-400 bg-rose-500/10 hover:bg-rose-500/20'
                           : 'text-slate-400 hover:text-indigo-400 hover:bg-slate-800'
                       }`}
-                      title={isHidden ? 'إظهار في قائمة إضافة الخطط' : 'إخفاء من قائمة إضافة الخطط'}
+                      title={isHidden ? 'إظهار' : 'إخفاء'}
                     >
                       {isHidden ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                     </button>
@@ -390,19 +361,19 @@ export const SettingsView = () => {
                         setIsPlatformModalOpen(true);
                       }}
                       className="p-2 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800 transition-colors cursor-pointer"
-                      title="تعديل المنصة"
+                      title="تعديل"
                     >
                       <Edit3 className="w-4 h-4" />
                     </button>
 
                     <button
                       onClick={async () => {
-                        if (confirm(`هل أنت متأكد من حذف المنصة "${plat.name}"؟`)) {
+                        if (confirm(`حذف المنصة "${plat.name}"؟`)) {
                           await deletePlatform(plat.id);
                         }
                       }}
                       className="p-2 rounded-xl text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer"
-                      title="حذف المنصة"
+                      title="حذف"
                     >
                       <Trash2 className="w-4 h-4" />
                     </button>
@@ -412,7 +383,6 @@ export const SettingsView = () => {
             })}
           </div>
 
-          {/* Edit/Create Platform Modal / Mobile Bottom Sheet */}
           <ModalSheet
             isOpen={isPlatformModalOpen}
             onClose={() => {
@@ -426,7 +396,7 @@ export const SettingsView = () => {
             <div className="p-6 space-y-4 overflow-y-auto">
               <div className="flex items-center justify-between pb-3 border-b border-slate-800">
                 <h3 className="text-sm font-black text-white">
-                  {editingPlatform ? 'تعديل المنصة' : 'إضافة منصة جديدة'}
+                  {editingPlatform ? 'تعديل المنصة' : 'منصة جديدة'}
                 </h3>
                 <button
                   type="button"
@@ -449,7 +419,7 @@ export const SettingsView = () => {
                     required
                     value={platformName}
                     onChange={(e) => setPlatformName(e.target.value)}
-                    placeholder="مثال: ChatGPT, Midjourney, Canva..."
+                    placeholder="ChatGPT, Claude, Gemini..."
                     className="w-full bg-slate-900 border border-slate-700 rounded-xl px-4 py-2.5 text-sm text-white focus:outline-none focus:border-indigo-500"
                   />
                 </div>
@@ -457,10 +427,10 @@ export const SettingsView = () => {
                 <div>
                   <label className="block text-xs font-bold text-slate-300 mb-1.5 flex items-center gap-1.5">
                     <Palette className="w-4 h-4 text-indigo-400" />
-                    <span>لون المنصة المميز:</span>
+                    <span>اللون</span>
                   </label>
                   <div className="flex items-center gap-2 mb-2 flex-wrap">
-                    {colorPresets.map(c => (
+                    {colorPresets.map((c) => (
                       <button
                         key={c}
                         type="button"
@@ -492,9 +462,9 @@ export const SettingsView = () => {
                   </button>
                   <button
                     type="submit"
-                    className="min-h-[42px] px-5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black shadow-md cursor-pointer"
+                    className="min-h-[42px] px-5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black cursor-pointer"
                   >
-                    حفظ المنصة
+                    حفظ
                   </button>
                 </div>
               </form>
@@ -504,15 +474,84 @@ export const SettingsView = () => {
       )}
 
       {/* ============================================================== */}
-      {/* 2. JOB TITLES & WORKPLACES */}
+      {/* 2. WHATSAPP TEMPLATES */}
+      {/* ============================================================== */}
+      {activeTab === 'whatsapp' && (
+        <div className="glass-panel p-5 sm:p-6 space-y-5 max-w-3xl">
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-800">
+            <div>
+              <h3 className="text-base font-black text-white">قوالب رسائل الواتساب</h3>
+              <p className="text-xs text-slate-400 mt-0.5">تُملأ تلقائياً ببيانات العميل عند الضغط على أيقونة واتساب</p>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={handleResetTemplates}
+                className="px-3 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>الافتراضي</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleSaveTemplates}
+                className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black flex items-center gap-1.5 cursor-pointer"
+              >
+                <Check className="w-4 h-4" />
+                <span>حفظ</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="space-y-4">
+            {[
+              { key: 'welcome', title: 'ترحيب وتفعيل اشتراك', subtitle: 'للعقود النشطة المسددة' },
+              { key: 'reminder', title: 'تذكير بقرب الانتهاء', subtitle: 'للعقود التي تنتهي خلال 15 يوماً' },
+              { key: 'payment', title: 'تذكير بالسداد', subtitle: 'للعقود غير المسددة' }
+            ].map((item) => (
+              <div key={item.key} className="p-4 rounded-2xl bg-slate-900/70 border border-slate-800 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <span className="text-xs sm:text-sm font-black text-white">{item.title}</span>
+                    <span className="text-[11px] text-slate-400 mr-2">· {item.subtitle}</span>
+                  </div>
+                  <div className="flex items-center gap-1 flex-wrap">
+                    {TEMPLATE_VARIABLES.map((v) => (
+                      <button
+                        key={v}
+                        type="button"
+                        onClick={() => insertVariableIntoTemplate(item.key, v)}
+                        className="px-2 py-0.5 rounded-lg bg-slate-950 hover:bg-indigo-600/25 border border-slate-800 text-[11px] font-mono text-indigo-300 cursor-pointer"
+                        title="إدراج المتغير"
+                      >
+                        {v}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <textarea
+                  rows={2}
+                  value={templatesDraft[item.key] || ''}
+                  onChange={(e) => setTemplatesDraft((prev) => ({ ...prev, [item.key]: e.target.value }))}
+                  className="w-full bg-slate-950 border border-slate-700/80 rounded-xl px-3.5 py-2.5 text-xs sm:text-sm text-white focus:outline-none focus:border-indigo-500 leading-relaxed resize-y"
+                />
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* ============================================================== */}
+      {/* 3. JOB TITLES & WORKPLACES */}
       {/* ============================================================== */}
       {activeTab === 'lookups' && (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-          {/* Job Titles */}
           <div className="glass-panel p-5 space-y-4">
-            <div className="flex items-center gap-2.5">
-              <Briefcase className="w-5 h-5 text-indigo-400" />
-              <h3 className="text-base font-black text-white">المسميات الوظيفية المقترحة</h3>
+            <div className="flex items-center gap-2">
+              <Briefcase className="w-4.5 h-4.5 text-indigo-400" />
+              <h3 className="text-sm sm:text-base font-black text-white">المسميات الوظيفية</h3>
             </div>
 
             <form onSubmit={handleAddJob} className="flex gap-2">
@@ -520,7 +559,7 @@ export const SettingsView = () => {
                 type="text"
                 value={newJob}
                 onChange={(e) => setNewJob(e.target.value)}
-                placeholder="إضافة مسمى وظيفي جديد..."
+                placeholder="مسمى وظيفي جديد..."
                 className="flex-1 bg-slate-900 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500"
               />
               <button
@@ -531,8 +570,8 @@ export const SettingsView = () => {
               </button>
             </form>
 
-            <div className="flex flex-wrap gap-2 pt-2">
-              {jobs.map(j => (
+            <div className="flex flex-wrap gap-2 pt-1">
+              {jobs.map((j) => (
                 <span
                   key={j}
                   className="px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-800 text-xs font-bold text-slate-200 flex items-center gap-2"
@@ -549,11 +588,10 @@ export const SettingsView = () => {
             </div>
           </div>
 
-          {/* Workplaces */}
           <div className="glass-panel p-5 space-y-4">
-            <div className="flex items-center gap-2.5">
-              <Building2 className="w-5 h-5 text-indigo-400" />
-              <h3 className="text-base font-black text-white">جهات العمل والمؤسسات</h3>
+            <div className="flex items-center gap-2">
+              <Building2 className="w-4.5 h-4.5 text-indigo-400" />
+              <h3 className="text-sm sm:text-base font-black text-white">جهات العمل</h3>
             </div>
 
             <form onSubmit={handleAddWork} className="flex gap-2">
@@ -561,7 +599,7 @@ export const SettingsView = () => {
                 type="text"
                 value={newWork}
                 onChange={(e) => setNewWork(e.target.value)}
-                placeholder="إضافة جهة عمل جديدة..."
+                placeholder="جهة عمل جديدة..."
                 className="flex-1 bg-slate-900 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500"
               />
               <button
@@ -572,8 +610,8 @@ export const SettingsView = () => {
               </button>
             </form>
 
-            <div className="flex flex-wrap gap-2 pt-2">
-              {workplaces.map(w => (
+            <div className="flex flex-wrap gap-2 pt-1">
+              {workplaces.map((w) => (
                 <span
                   key={w}
                   className="px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-800 text-xs font-bold text-slate-200 flex items-center gap-2"
@@ -593,22 +631,22 @@ export const SettingsView = () => {
       )}
 
       {/* ============================================================== */}
-      {/* 3. PREFERENCES & ALERTS */}
+      {/* 4. PREFERENCES & ALERTS */}
       {/* ============================================================== */}
       {activeTab === 'preferences' && (
-        <div className="glass-panel p-6 space-y-6 max-w-xl">
-          <div className="flex items-center gap-2.5 border-b border-slate-800 pb-3">
-            <Bell className="w-5 h-5 text-indigo-400" />
-            <h3 className="text-base font-black text-white">تفضيلات العملة والتنبيهات</h3>
+        <div className="glass-panel p-6 space-y-5 max-w-xl">
+          <div className="flex items-center gap-2 border-b border-slate-800 pb-3">
+            <Bell className="w-4.5 h-4.5 text-indigo-400" />
+            <h3 className="text-base font-black text-white">العملة والتنبيهات</h3>
           </div>
 
           <div className="space-y-4">
             <div>
-              <label className="block text-xs font-bold text-slate-300 mb-1.5">العملة الافتراضية للتطبيق</label>
+              <label className="block text-xs font-bold text-slate-300 mb-1.5">العملة</label>
               <select
                 value={currency}
                 onChange={(e) => setCurrency(e.target.value)}
-                className="w-full bg-slate-900 border border-slate-700 rounded-xl px-4 py-2.5 text-xs text-white focus:outline-none focus:border-indigo-500"
+                className="w-full bg-slate-900 border border-slate-700 rounded-xl pr-4 pl-8 py-2.5 text-xs text-white focus:outline-none focus:border-indigo-500"
               >
                 <option value="ج.م">الجنيه المصري (ج.م)</option>
                 <option value="$">الدولار الأمريكي ($)</option>
@@ -619,82 +657,76 @@ export const SettingsView = () => {
 
             <div>
               <label className="block text-xs font-bold text-slate-300 mb-1.5">
-                تنبيه قرب انتهاء الاشتراك (قبل كم يوم)
+                تنبيه الانتهاء المسبق
               </label>
               <select
                 value={alertDays}
                 onChange={(e) => setAlertDays(e.target.value)}
-                className="w-full bg-slate-900 border border-slate-700 rounded-xl px-4 py-2.5 text-xs text-white focus:outline-none focus:border-indigo-500 font-sans"
+                className="w-full bg-slate-900 border border-slate-700 rounded-xl pr-4 pl-8 py-2.5 text-xs text-white focus:outline-none focus:border-indigo-500 font-sans"
               >
-                <option value="3">3 أيام قبل الانتهاء</option>
-                <option value="5">5 أيام قبل الانتهاء</option>
-                <option value="7">7 أيام (أسبوع كامل)</option>
-                <option value="14">14 يوماً</option>
+                <option value="3">قبل 3 أيام</option>
+                <option value="5">قبل 5 أيام</option>
+                <option value="7">قبل 7 أيام</option>
+                <option value="14">قبل 14 يوماً</option>
               </select>
             </div>
 
             <button
               onClick={handleSavePreferences}
-              className="px-6 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-black text-xs shadow-md cursor-pointer transition-all"
+              className="px-5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-black text-xs cursor-pointer transition-all"
             >
-              حفظ التفضيلات
+              حفظ
             </button>
           </div>
         </div>
       )}
 
       {/* ============================================================== */}
-      {/* 4. ADMIN & CLOUD SYNC */}
+      {/* 5. ADMIN & CLOUD SYNC */}
       {/* ============================================================== */}
       {activeTab === 'cloud' && (
-        <div className="space-y-5 max-w-2xl">
-          {/* Admin Profile Card */}
-          <div className="glass-panel p-6 rounded-3xl space-y-4 border-indigo-500/20">
+        <div className="space-y-4 max-w-2xl">
+          <div className="glass-panel p-6 rounded-2xl space-y-4 border-indigo-500/20">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-3">
-                <div className="w-12 h-12 rounded-2xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 flex items-center justify-center font-black">
-                  <ShieldCheck className="w-6 h-6" />
+                <div className="w-11 h-11 rounded-2xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 flex items-center justify-center">
+                  <ShieldCheck className="w-5 h-5" />
                 </div>
                 <div>
-                  <h4 className="text-base font-black text-white">حساب المدير النشط</h4>
-                  <p className="text-xs text-emerald-400 font-bold font-sans">
-                    متصل بقاعدة البيانات السحابية الحية 🟢
-                  </p>
+                  <h4 className="text-sm sm:text-base font-black text-white">حساب المدير</h4>
+                  <p className="text-xs text-emerald-400 font-bold">متصل بالسحابة</p>
                 </div>
               </div>
 
               <button
                 onClick={logout}
-                className="px-4 py-2 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 border border-rose-500/20 text-xs font-black flex items-center gap-1.5 cursor-pointer transition-all"
+                className="px-3.5 py-2 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 border border-rose-500/20 text-xs font-black flex items-center gap-1.5 cursor-pointer"
               >
                 <LogOut className="w-3.5 h-3.5" />
-                <span>تسجيل الخروج</span>
+                <span>خروج</span>
               </button>
             </div>
 
-            <div className="p-3 rounded-2xl bg-slate-900 border border-slate-800 space-y-1 text-xs">
+            <div className="p-3 rounded-xl bg-slate-900 border border-slate-800 space-y-1.5 text-xs">
               <div className="flex justify-between items-center">
-                <span className="text-slate-400 font-bold">البريد الإلكتروني:</span>
+                <span className="text-slate-400 font-bold">البريد:</span>
                 <span className="font-mono text-white font-bold" dir="ltr">{currentUser?.email || 'admin'}</span>
               </div>
               <div className="flex justify-between items-center">
-                <span className="text-slate-400 font-bold">معرف المشروع السحابي:</span>
-                <span className="font-mono text-indigo-400 font-bold">accountsmanager-8c4d2</span>
+                <span className="text-slate-400 font-bold">المشروع:</span>
+                <span className="font-mono text-indigo-400 font-bold" dir="ltr">accountsmanager-8c4d2</span>
               </div>
             </div>
 
-            <div className="flex items-center gap-3 pt-2">
-              <button
-                onClick={handleExportBackup}
-                className="flex-1 py-2.5 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-bold text-xs flex items-center justify-center gap-2 border border-slate-700 cursor-pointer"
-              >
-                <Download className="w-4 h-4 text-emerald-400" />
-                <span>تحميل نسخة احتياطية كاملة (JSON)</span>
-              </button>
-            </div>
+            <button
+              onClick={handleExportBackup}
+              className="w-full py-2.5 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-bold text-xs flex items-center justify-center gap-2 border border-slate-700 cursor-pointer"
+            >
+              <Download className="w-4 h-4 text-emerald-400" />
+              <span>تصدير نسخة احتياطية JSON</span>
+            </button>
           </div>
 
-          {/* Advanced Collapsible Accordion for Firebase */}
           <div className="glass-panel rounded-2xl overflow-hidden border-slate-800">
             <button
               onClick={() => setShowAdvancedFirebase(!showAdvancedFirebase)}
@@ -702,17 +734,14 @@ export const SettingsView = () => {
             >
               <div className="flex items-center gap-2">
                 <Key className="w-4 h-4 text-slate-500" />
-                <span>إعدادات متقدمة للربط بمشروع فايربيس آخر (اختياري)</span>
+                <span>إعدادات Firebase المتقدمة</span>
               </div>
               {showAdvancedFirebase ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
             </button>
 
             {showAdvancedFirebase && (
-              <div className="p-5 pt-0 space-y-3 border-t border-slate-800/60 animate-fadeIn">
-                <p className="text-[11px] text-slate-500">
-                  التطبيق متصل بالفعل بقاعدة بياناتك الرسمية. لا تعدل هذه القيم إلا إذا أردت الانتقال لمشروع آخر مستقبلاً.
-                </p>
-
+              <div className="p-5 pt-0 space-y-3 border-t border-slate-800/60">
+                <p className="text-[11px] text-slate-500">لا تعدل هذه القيم إلا للانتقال لمشروع آخر.</p>
                 <div className="space-y-2">
                   <div>
                     <label className="block text-[11px] text-slate-400 mb-1">Project ID</label>
@@ -732,13 +761,12 @@ export const SettingsView = () => {
                       className="w-full bg-slate-900 border border-slate-800 rounded-xl px-3 py-1.5 text-xs text-white font-mono"
                     />
                   </div>
-
-                  <div className="flex justify-end gap-2 pt-2">
+                  <div className="flex justify-end pt-2">
                     <button
                       onClick={() => saveFirebaseConfig(firebaseConfig)}
-                      className="px-4 py-1.5 rounded-xl bg-indigo-600 text-white font-bold text-xs"
+                      className="px-4 py-1.5 rounded-xl bg-indigo-600 text-white font-bold text-xs cursor-pointer"
                     >
-                      حفظ وتحديث
+                      حفظ
                     </button>
                   </div>
                 </div>

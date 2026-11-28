@@ -10,7 +10,7 @@ import { CustomerSubscriptionsModal } from './components/CustomerSubscriptionsMo
 import { PlanMembersModal } from './components/PlanMembersModal';
 import { QuickCreateModal } from './components/QuickCreateModal';
 import { ViewSkeleton } from './components/ViewSkeletons';
-import { AlertCircle, Plus, Search, Settings } from 'lucide-react';
+import { AlertCircle, Plus, Search, Settings, Check } from 'lucide-react';
 
 const loadDashboardView = () => import('./components/DashboardView');
 const loadServicesView = () => import('./components/ServicesView');
@@ -36,7 +36,7 @@ const DataManagerView = lazy(() => loadDataManagerView().then(m => ({ default: m
 const SettingsView = lazy(() => loadSettingsView().then(m => ({ default: m.SettingsView })));
 
 function MainApp() {
-  const { currentUser, authLoading, firestoreError, plans = [], accounts = [], customers = [] } = useData();
+  const { currentUser, authLoading, firestoreError, toastMessage, plans = [], accounts = [], customers = [] } = useData();
   const [activeTab, setActiveTab] = useState('dashboard');
   const [pendingAdd, setPendingAdd] = useState(false);
   const [isSearchOpen, setIsSearchOpen] = useState(false);
@@ -154,12 +154,12 @@ function MainApp() {
             <img src={subMasterLogo} alt="SubMaster" className="w-7 h-7 rounded-xl md:hidden shrink-0 object-cover" />
             <span className="hidden md:inline-block w-2.5 h-2.5 rounded-full bg-indigo-400 shrink-0" />
             <span className="truncate">
-              {activeTab === 'dashboard' && 'المركز المالي والداشبورد'}
+              {activeTab === 'dashboard' && 'الداشبورد'}
               {activeTab === 'services' && 'خطط الاشتراكات'}
               {activeTab === 'subscriptions' && 'عقود المشتركين'}
               {activeTab === 'customers' && 'دليل العملاء'}
-              {activeTab === 'data-manager' && 'الترحيل والاستيراد'}
-              {activeTab === 'settings' && 'إعدادات النظام والمنصات'}
+              {activeTab === 'data-manager' && 'البيانات والتقارير'}
+              {activeTab === 'settings' && 'الإعدادات'}
             </span>
 
             {activeTab === 'services' && (
@@ -223,8 +223,8 @@ function MainApp() {
           </div>
         </header>
 
-        {/* Views Area: Ample bottom clearance on both Mobile (pb-24) & Desktop (md:pb-24) so FAB never covers content */}
-        <div className="flex-1 p-3 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto pb-24 md:pb-24">
+        {/* Views Area: pb-24 on scroll container + trailing spacer prevents FAB / TabBar overlap */}
+        <div className="flex-1 p-3.5 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto pb-24 md:pb-28">
           <Suspense fallback={<ViewSkeleton view={activeTab === 'dashboard' ? 'dashboard' : 'cards'} />}>
             {activeTab === 'dashboard' && (
               <DashboardView
@@ -319,6 +319,14 @@ function MainApp() {
           setViewingCustomer(cust);
         }}
       />
+
+      {/* Global Lightweight Feedback Toast */}
+      {toastMessage && (
+        <div className="fixed top-4 left-1/2 -translate-x-1/2 z-[150] px-4 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white text-xs sm:text-sm font-bold shadow-2xl flex items-center gap-2 pointer-events-none animate-in">
+          <Check className="w-4 h-4 text-emerald-400 shrink-0" />
+          <span>{toastMessage}</span>
+        </div>
+      )}
 
       {/* Thumb-Zone Mobile Bottom Tab Bar */}
       <MobileTabBar

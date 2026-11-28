@@ -15,6 +15,7 @@ import { CustomerSubscriptionsModal } from './CustomerSubscriptionsModal';
 import { LookupSelector } from './LookupSelector';
 import { ModalSheet } from './ModalSheet';
 import { resolvePlatformInfo } from '../services/financials';
+import { isLatinStart } from '../utils/uiFormatters';
 
 const CustomerCard = memo(function CustomerCard({
   cust,
@@ -36,17 +37,16 @@ const CustomerCard = memo(function CustomerCard({
     >
       <div className="space-y-3">
         <div className="flex items-start justify-between gap-2">
-          <div className="flex items-center gap-3 min-w-0">
+          <div className="flex items-center gap-3 min-w-0 flex-1">
             <div className="relative shrink-0">
               <div className="w-11 h-11 rounded-2xl bg-indigo-500/15 border border-indigo-500/25 text-indigo-300 font-black text-base flex items-center justify-center">
                 {cust.name?.trim().slice(0, 1) || 'ع'}
               </div>
-              <span className={`w-2.5 h-2.5 rounded-full absolute -bottom-0.5 -left-0.5 ring-2 ring-[#0b1120] ${
-                isActive ? 'bg-emerald-400' : 'bg-slate-600'
-              }`} />
+              <span className={`w-2.5 h-2.5 rounded-full absolute -bottom-0.5 -left-0.5 ring-2 ring-[#0b1120] ${isActive ? 'bg-emerald-400' : 'bg-slate-600'
+                }`} />
             </div>
 
-            <div className="min-w-0">
+            <div className="min-w-0 flex-1">
               <h3 className="font-black text-white text-sm sm:text-base leading-snug truncate group-hover:text-indigo-300 transition-colors">
                 {cust.name}
               </h3>
@@ -55,7 +55,7 @@ const CustomerCard = memo(function CustomerCard({
                   <a
                     href={`tel:${cust.phone}`}
                     dir="ltr"
-                    className="text-xs sm:text-sm text-slate-400 font-sans tabular-nums hover:text-white transition-colors"
+                    className="text-xs sm:text-sm text-slate-400 font-sans tabular-nums whitespace-nowrap hover:text-white transition-colors"
                   >
                     {cust.phone}
                   </a>
@@ -63,14 +63,14 @@ const CustomerCard = memo(function CustomerCard({
                     href={`https://wa.me/${cust.phone.replace(/[^0-9]/g, '')}`}
                     target="_blank"
                     rel="noreferrer"
-                    className="text-emerald-400 hover:text-emerald-300 p-0.5"
+                    className="text-emerald-400 hover:text-emerald-300 p-0.5 shrink-0"
                     title="محادثة واتساب"
                   >
                     <MessageCircle className="w-4 h-4" />
                   </a>
                 </div>
               ) : (
-                <span className="text-xs text-slate-500">بدون رقم هاتف</span>
+                <span className="text-xs text-slate-500">بدون هاتف</span>
               )}
             </div>
           </div>
@@ -81,18 +81,21 @@ const CustomerCard = memo(function CustomerCard({
               e.stopPropagation();
               onOpenCustomer(cust);
             }}
-            className="text-xs px-3 py-1 rounded-full font-bold bg-indigo-500/15 hover:bg-indigo-500/30 text-indigo-300 border border-indigo-500/30 shrink-0 font-sans tabular-nums flex items-center gap-1 cursor-pointer transition-colors"
+            className="text-xs px-2.5 py-1 rounded-full font-bold bg-indigo-500/15 hover:bg-indigo-500/30 text-indigo-300 border border-indigo-500/30 shrink-0 font-sans tabular-nums whitespace-nowrap flex items-center gap-1 cursor-pointer transition-colors"
           >
             <span>{custSeats !== custSubsCount ? `${custSeats} مقاعد (${custSubsCount})` : `${custSeats} مقعد`}</span>
             <ChevronLeft className="w-3.5 h-3.5 text-indigo-400" />
           </button>
         </div>
 
-        {/* Subscribed Services & Job/Workplace Chips */}
         {(platformNames.length > 0 || cust.job || cust.workplace) && (
           <div className="flex flex-wrap gap-1.5">
             {platformNames.map((pName) => (
-              <span key={pName} className="text-xs px-2.5 py-0.5 rounded-lg bg-indigo-500/12 text-indigo-300 border border-indigo-500/20 font-bold">
+              <span
+                key={pName}
+                dir={isLatinStart(pName) ? 'ltr' : 'rtl'}
+                className="text-xs px-2.5 py-0.5 rounded-lg bg-indigo-500/12 text-indigo-300 border border-indigo-500/20 font-bold"
+              >
                 {pName}
               </span>
             ))}
@@ -114,8 +117,8 @@ const CustomerCard = memo(function CustomerCard({
 
       <div className="pt-3 border-t border-slate-800/80 flex items-center justify-between">
         <div className="flex items-center gap-1.5 font-sans tabular-nums">
-          <span className="text-xs text-slate-400 font-cairo">إجمالي المدفوع:</span>
-          <span className="text-sm sm:text-base font-black text-emerald-400">{totalPaid.toLocaleString()} ج.م</span>
+          <span className="text-xs text-slate-400 font-cairo">المدفوع:</span>
+          <span className="text-sm sm:text-base font-black text-emerald-400 whitespace-nowrap">{totalPaid.toLocaleString()} ج.م</span>
         </div>
 
         <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
@@ -127,7 +130,6 @@ const CustomerCard = memo(function CustomerCard({
             }}
             className="touch-target p-2 rounded-xl text-slate-300 hover:text-white hover:bg-slate-800 flex items-center justify-center transition-colors cursor-pointer"
             title="تعديل العميل"
-            aria-label="تعديل العميل"
           >
             <Edit3 className="w-4 h-4" />
           </button>
@@ -139,7 +141,6 @@ const CustomerCard = memo(function CustomerCard({
             }}
             className="touch-target p-2 rounded-xl text-slate-400 hover:text-rose-400 hover:bg-rose-500/15 flex items-center justify-center transition-colors cursor-pointer"
             title="حذف العميل"
-            aria-label="حذف العميل"
           >
             <Trash2 className="w-4 h-4" />
           </button>
@@ -223,7 +224,7 @@ export const CustomersView = ({ initialSearch = '', onViewCustomer, onViewPlan }
 
   const filteredCustomers = useMemo(() => {
     const q = searchQuery.toLowerCase().trim();
-    const list = customers.filter(c => {
+    const list = customers.filter((c) => {
       if (q) {
         const match =
           c.name?.toLowerCase().includes(q) ||
@@ -267,23 +268,22 @@ export const CustomersView = ({ initialSearch = '', onViewCustomer, onViewPlan }
   }, [deleteCustomer]);
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-4">
       {/* 1. Filter Tabs & Search */}
       <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
         <div className="flex items-center p-1 bg-slate-900 rounded-2xl border border-slate-800 text-xs sm:text-sm font-bold overflow-x-auto no-scrollbar">
           {[
-            { id: 'all', label: `الدليل الكامل (${directorySummary.total})` },
+            { id: 'all', label: `الكل (${directorySummary.total})` },
             { id: 'active', label: `نشطون (${directorySummary.active})`, dot: 'bg-emerald-400' },
             { id: 'vip', label: `كبار العملاء (${directorySummary.vip})`, dot: 'bg-amber-400' },
             { id: 'inactive', label: `غير نشط (${directorySummary.inactive})` }
-          ].map(tab => (
+          ].map((tab) => (
             <button
               key={tab.id}
               type="button"
               onClick={() => setCustomerFilter(tab.id)}
-              className={`min-h-[38px] px-3.5 py-1.5 rounded-xl transition-colors shrink-0 cursor-pointer flex items-center gap-1.5 ${
-                customerFilter === tab.id ? 'bg-indigo-600 text-white font-black shadow-sm' : 'text-slate-400 hover:text-white'
-              }`}
+              className={`min-h-[38px] px-3.5 py-1.5 rounded-xl transition-colors shrink-0 cursor-pointer flex items-center gap-1.5 ${customerFilter === tab.id ? 'bg-indigo-600 text-white font-black shadow-sm' : 'text-slate-400 hover:text-white'
+                }`}
             >
               {tab.dot && <span className={`w-2 h-2 rounded-full ${tab.dot}`} />}
               <span>{tab.label}</span>
@@ -298,7 +298,7 @@ export const CustomersView = ({ initialSearch = '', onViewCustomer, onViewPlan }
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="بحث بالاسم، الهاتف، أو جهة العمل..."
+              placeholder="بحث بالاسم، الهاتف، أو العمل..."
               className="w-full sm:w-64 bg-slate-900 border border-slate-800 rounded-xl pr-10 pl-4 py-2 text-xs sm:text-sm text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500"
             />
           </div>
@@ -321,7 +321,7 @@ export const CustomersView = ({ initialSearch = '', onViewCustomer, onViewPlan }
             لا توجد جهات اتصال مطابقة
           </div>
         ) : (
-          filteredCustomers.map(cust => {
+          filteredCustomers.map((cust) => {
             const st = statsByCustomerId.get(cust.id) || { subsCount: 0, seats: 0, activeSeats: 0, totalPaid: 0, platSet: new Set() };
             return (
               <CustomerCard
@@ -341,7 +341,7 @@ export const CustomersView = ({ initialSearch = '', onViewCustomer, onViewPlan }
         )}
       </div>
 
-      {/* Isolated Edit / Create Customer Modal / Mobile Bottom Sheet */}
+      {/* Isolated Edit / Create Customer Modal */}
       <ModalSheet
         isOpen={!!editingCustomer}
         onClose={() => setEditingCustomer(null)}
@@ -352,7 +352,7 @@ export const CustomersView = ({ initialSearch = '', onViewCustomer, onViewPlan }
           <div className="p-6 space-y-4 overflow-y-auto">
             <div className="flex items-center justify-between pb-3 border-b border-slate-800">
               <h3 className="text-base font-black text-white">
-                {editingCustomer.id ? 'تعديل بيانات العميل' : 'إضافة عميل جديد'}
+                {editingCustomer.id ? 'تعديل العميل' : 'عميل جديد'}
               </h3>
               <button
                 type="button"
@@ -365,7 +365,7 @@ export const CustomersView = ({ initialSearch = '', onViewCustomer, onViewPlan }
 
             <form onSubmit={handleSave} className="space-y-4">
               <div>
-                <label className="block text-xs font-bold text-slate-300 mb-1.5">اسم العميل *</label>
+                <label className="block text-xs font-bold text-slate-300 mb-1.5">الاسم *</label>
                 <input
                   type="text"
                   required
@@ -394,16 +394,16 @@ export const CustomersView = ({ initialSearch = '', onViewCustomer, onViewPlan }
                 options={jobTitles}
                 value={editingCustomer.job || ''}
                 onChange={(val) => setEditingCustomer({ ...editingCustomer, job: val })}
-                placeholder="اختر مسمى وظيفي أو اكتب..."
+                placeholder="اختر أو اكتب..."
               />
 
               <LookupSelector
-                label="جهة العمل / المؤسسة"
+                label="جهة العمل"
                 icon={Building2}
                 options={workplaces}
                 value={editingCustomer.workplace || ''}
                 onChange={(val) => setEditingCustomer({ ...editingCustomer, workplace: val })}
-                placeholder="اختر جهة العمل أو اكتب..."
+                placeholder="اختر أو اكتب..."
               />
 
               <div className="pt-3 border-t border-slate-800 flex justify-end gap-2">
@@ -419,7 +419,7 @@ export const CustomersView = ({ initialSearch = '', onViewCustomer, onViewPlan }
                   disabled={isSaving}
                   className="min-h-[44px] px-5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs sm:text-sm font-black shadow-md cursor-pointer disabled:opacity-50"
                 >
-                  {isSaving ? 'جارِ الحفظ...' : 'حفظ'}
+                  {isSaving ? '...' : 'حفظ'}
                 </button>
               </div>
             </form>

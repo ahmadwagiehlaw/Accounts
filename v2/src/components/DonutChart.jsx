@@ -1,5 +1,5 @@
 import React, { useState, useMemo } from 'react';
-import { computeLargestRemainderPercentages } from '../utils/uiFormatters';
+import { computeLargestRemainderPercentages, isLatinStart } from '../utils/uiFormatters';
 import { PlatformIcon } from './PlatformIcon';
 
 const SIZE = 160;
@@ -115,13 +115,16 @@ export const DonutChart = ({
 
         {/* Center Hero Readout */}
         <div className="absolute inset-0 flex flex-col items-center justify-center text-center pointer-events-none p-2">
-          <span className="text-[10px] font-bold text-slate-400 truncate max-w-[84px]">
+          <span
+            dir={isLatinStart(activeItem?.name) ? 'ltr' : 'rtl'}
+            className="text-[10px] font-bold text-slate-400 truncate max-w-[92px]"
+          >
             {activeItem?.name || 'المنصة'}
           </span>
           <span className="text-lg font-black font-sans tabular-nums text-white leading-tight">
             %{activeItem?.displayPct ?? 0}
           </span>
-          <span className="text-[9px] font-sans tabular-nums text-indigo-400 font-bold">
+          <span className="text-[10px] font-sans tabular-nums text-indigo-400 font-bold">
             {activeItem?.totalSeats || 0} مقعد
           </span>
         </div>
@@ -137,13 +140,16 @@ export const DonutChart = ({
               onMouseEnter={() => handleEnter(idx, item.name)}
               onMouseLeave={handleLeave}
               onClick={() => handleEnter(idx, item.name)}
-              className={`flex items-center justify-between px-2 py-1.5 rounded-xl text-xs transition-colors cursor-pointer ${
+              className={`flex items-center justify-between px-2 py-1.5 rounded-xl text-xs transition-colors cursor-pointer gap-2 ${
                 isHovered ? 'bg-slate-800/90 border border-slate-700/80' : 'hover:bg-slate-900/60 border border-transparent'
               }`}
             >
-              <div className="flex items-center gap-2 truncate">
+              <div className="flex items-center gap-2 min-w-0 flex-1">
                 <PlatformIcon name={item.name} color={item.color || '#6366f1'} size="sm" />
-                <span className={`truncate font-bold text-[11px] ${isHovered ? 'text-white' : 'text-slate-300'}`}>
+                <span
+                  dir={isLatinStart(item.name) ? 'ltr' : 'rtl'}
+                  className={`truncate font-bold text-xs ${isHovered ? 'text-white' : 'text-slate-300'}`}
+                >
                   {item.name}
                 </span>
               </div>

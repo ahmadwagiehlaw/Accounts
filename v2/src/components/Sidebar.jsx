@@ -21,28 +21,27 @@ export const Sidebar = ({ activeTab, setActiveTab, onPrefetchTab }) => {
   const totalSeats = safeAccounts.reduce((s, a) => s + (parseInt(a.seatsCount) || 1), 0);
 
   const navItems = [
-    { id: 'dashboard', label: 'المركز المالي والداشبورد', icon: LayoutDashboard },
+    { id: 'dashboard', label: 'الداشبورد', icon: LayoutDashboard },
     { id: 'services', label: 'خطط الاشتراكات', icon: Layers, badge: safePlans.filter(p => !p.isArchived && p.status !== 'archived').length },
     { id: 'subscriptions', label: 'عقود المشتركين', icon: CreditCard, badge: totalSeats },
     { id: 'customers', label: 'دليل العملاء', icon: Users, badge: safeCustomers.length },
-    { id: 'data-manager', label: 'الترحيل واستيراد الداتا', icon: Database },
-    { id: 'settings', label: 'إعدادات النظام', icon: Settings }
+    { id: 'data-manager', label: 'البيانات والتقارير', icon: Database },
+    { id: 'settings', label: 'الإعدادات', icon: Settings }
   ];
 
   return (
     <aside className="hidden md:flex w-64 bg-[#090e1c] border-l border-slate-800/85 flex-col h-dvh select-none z-30 shrink-0">
-      {/* Brand Logo */}
+      {/* Clean Brand Header (No marketing badges) */}
       <div className="p-5 flex items-center justify-between border-b border-slate-800/80">
         <div className="flex items-center gap-3">
           <img
             src={subMasterLogo}
             alt="SubMaster"
-            className="w-10 h-10 rounded-2xl shadow-lg shadow-indigo-500/20 object-cover"
+            className="w-9 h-9 rounded-xl shadow-md object-cover"
           />
-          <div>
-            <h1 className="font-black text-base tracking-wide text-white leading-tight">SubMaster</h1>
-            <p className="text-[10px] font-bold text-indigo-400 uppercase tracking-widest">v2 Ultra</p>
-          </div>
+          <h1 className="font-black text-base tracking-wide text-white leading-tight" dir="ltr">
+            SubMaster
+          </h1>
         </div>
       </div>
 

@@ -3,8 +3,8 @@ import { createPortal } from 'react-dom';
 import { Info } from 'lucide-react';
 
 /**
- * Portal-rendered Tooltip that NEVER adds off-screen DOM width or causes horizontal scrollbars!
- * Automatically clamps inside viewport edges on both Mobile & Desktop.
+ * Isolated Solid Opaque Tooltip (bg-slate-900, z-[140])
+ * Prevents any background numbers or text from bleeding through.
  */
 export const InfoTip = ({ text, className = '' }) => {
   const [coords, setCoords] = useState(null);
@@ -31,16 +31,16 @@ export const InfoTip = ({ text, className = '' }) => {
 
   useEffect(() => {
     if (!coords) return;
-    const handleScrollOrTouchOutside = (e) => {
+    const handleOutside = (e) => {
       if (triggerRef.current && !triggerRef.current.contains(e.target)) {
         setCoords(null);
       }
     };
     window.addEventListener('scroll', closeTip, true);
-    window.addEventListener('touchstart', handleScrollOrTouchOutside);
+    window.addEventListener('touchstart', handleOutside);
     return () => {
       window.removeEventListener('scroll', closeTip, true);
-      window.removeEventListener('touchstart', handleScrollOrTouchOutside);
+      window.removeEventListener('touchstart', handleOutside);
     };
   }, [coords]);
 
@@ -51,7 +51,7 @@ export const InfoTip = ({ text, className = '' }) => {
       <button
         ref={triggerRef}
         type="button"
-        aria-label="معلومات إضافية"
+        aria-label="تفاصيل"
         onMouseEnter={openTip}
         onMouseLeave={closeTip}
         onFocus={openTip}
@@ -74,9 +74,10 @@ export const InfoTip = ({ text, className = '' }) => {
             top: coords.top,
             left: coords.left,
             width: coords.width,
-            transform: coords.above ? 'translateY(-100%)' : 'none'
+            transform: coords.above ? 'translateY(-100%)' : 'none',
+            backgroundColor: '#0f172a'
           }}
-          className="z-[120] pointer-events-none p-3 rounded-2xl bg-[#070b16] border border-slate-700 text-xs leading-relaxed font-semibold font-cairo text-slate-100 shadow-[0_16px_40px_rgba(0,0,0,0.85)] text-right animate-in"
+          className="z-[140] pointer-events-none p-3 rounded-xl bg-slate-900 border border-slate-600 text-xs leading-relaxed font-semibold font-cairo text-slate-100 shadow-[0_20px_50px_rgba(0,0,0,0.95)] text-right"
         >
           {text}
         </div>,
