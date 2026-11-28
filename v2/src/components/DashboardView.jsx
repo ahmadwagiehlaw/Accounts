@@ -39,16 +39,19 @@ export const DashboardView = ({ onViewCustomer, onViewPlan }) => {
   } = useData();
 
   const [dashboardMode, setDashboardMode] = useState('active'); // 'active' | 'cumulative'
+  const [accountingBasis, setAccountingBasis] = useState('cash'); // 'cash' | 'accrual' | 'projected'
   const [activeTab, setActiveTab] = useState('platforms'); // 'platforms' | 'health' | 'recent'
+  const [highlightedPlatform, setHighlightedPlatform] = useState(null);
 
-  const now = new Date();
-
-  // Financial & Subscription Calculations (Focusing on SEATS & CLIENTS)
+  // Single Source of Truth from unified financial engine (matches ServicesView 100%)
   const {
     totalRevenue,
     totalCost,
     netProfit,
     profitMargin,
+    cashFlow,
+    accrual,
+    projected,
     totalSeats,
     activeSeats,
     warningSeats,
@@ -57,190 +60,14 @@ export const DashboardView = ({ onViewCustomer, onViewPlan }) => {
     uniqueActiveCustomersCount,
     displayedSeatsCount,
     platformFinancials,
+    topProfitablePlatform,
     recentAccounts,
     expiringSoonAccounts,
     activePlansWithExpiry
-  } = useMemo(() => {
-    let totSeats = 0;
-    let actSeats = 0;
-    let warnSeats = 0;
-    let expSeats = 0;
-
-    let actAcc = 0;
-    let warnAcc = 0;
-    let expAcc = 0;
-
-    const allCustomerIds = new Set();
-    const activeCustomerIds = new Set();
-    const expiringSoon = [];
-
-    accounts.forEach(acc => {
-      const seats = parseInt(acc.seatsCount) || 1;
-      const custId = acc.customerId || acc.customerName || 'unknown';
-      allCustomerIds.add(custId);
-      totSeats += seats;
-
-      const statusObj = getAccountStatus ? getAccountStatus(acc) : { status: 'active', daysLeft: 30 };
-      if (statusObj.status === 'expired') {
-        expSeats += seats;
-        expAcc++;
-      } else if (statusObj.status === 'warning') {
-        warnSeats += seats;
-        warnAcc++;
-        actSeats += seats;
-        actAcc++;
-        activeCustomerIds.add(custId);
-        expiringSoon.push({ ...acc, ...statusObj, seats });
-      } else {
-        actSeats += seats;
-        actAcc++;
-        activeCustomerIds.add(custId);
-        if (statusObj.daysLeft <= 7) {
-          expiringSoon.push({ ...acc, ...statusObj, seats });
-        }
-      }
-    });
-
-    const portfolio = calculatePortfolioFinancials(accounts, plans, platforms, dashboardMode);
-
-    const platMap = {};
-    const targetAccounts = dashboardMode === 'active' 
-      ? accounts.filter(a => getAccountStatus(a).status !== 'expired')
-      : accounts;
-
-    let targetSeatsCount = 0;
-    targetAccounts.forEach(a => {
-      targetSeatsCount += parseInt(a.seatsCount) || 1;
-    });
-
-    const activePlans = plans.filter(p => !p.isArchived && p.status !== 'archived');
-
-    activePlans.forEach(plan => {
-      let plat = platforms.find(p => p.id === plan.platformId);
-      if (!plat) {
-        const lower = (plan.name || '').toLowerCase();
-        if (lower.includes('جيميناي') || lower.includes('gemini')) plat = { name: 'Gemini', color: '#3b82f6' };
-        else if (lower.includes('كلود') || lower.includes('claude')) plat = { name: 'Claude', color: '#ea580c' };
-        else if (lower.includes('preplexity') || lower.includes('perplexity')) plat = { name: 'Perplexity', color: '#06b6d4' };
-        else if (lower.includes('office') || lower.includes('365')) plat = { name: 'Microsoft Office 365', color: '#d97706' };
-        else if (lower.includes('شرق')) plat = { name: 'قوانين الشرق', color: '#10b981' };
-        else plat = { name: plan.name, color: '#6366f1' };
-      }
-
-      const pName = plat.name || 'أخرى';
-      if (!platMap[pName]) {
-        platMap[pName] = {
-          name: pName,
-          color: plat.color || '#6366f1',
-          revenue: 0,
-          cost: 0,
-          totalSeats: 0,
-          activeSeats: 0,
-          totalAccounts: 0,
-          activeAccounts: 0,
-          customerIds: new Set()
-        };
-      }
-
-      if (dashboardMode === 'active') {
-        platMap[pName].cost += getPlanCost(plan);
-      } else {
-        const costDetails = calculatePlanCostDetails(plan);
-        const totalCycles = Math.max(1, costDetails.cyclesElapsed);
-        const isYearly = plan.billingCycle === 'yearly' || parseInt(plan.renewalDays) >= 360;
-        const cycleMs = (isYearly ? 365 : 30) * 86400000;
-        const planStart = plan.startDate ? new Date(plan.startDate) : now;
-
-        let planCumCost = 0;
-        for (let i = 0; i < totalCycles; i++) {
-          const cycleDate = new Date(planStart.getTime() + (i * cycleMs));
-          const rate = getPlanCostAtDate(plan, cycleDate);
-          planCumCost += isYearly ? rate.yearlyCost : rate.monthlyCost;
-        }
-        platMap[pName].cost += planCumCost;
-      }
-    });
-
-    targetAccounts.forEach(acc => {
-      const plan = plans.find(p => p.id === acc.servicePlanId);
-      const plat = platforms.find(p => p.id === plan?.platformId);
-      let pName = plat?.name;
-      if (!pName) {
-        const lower = (plan?.name || '').toLowerCase();
-        if (lower.includes('جيميناي') || lower.includes('gemini')) pName = 'Gemini';
-        else if (lower.includes('كلود') || lower.includes('claude')) pName = 'Claude';
-        else if (lower.includes('preplexity') || lower.includes('perplexity')) pName = 'Perplexity';
-        else if (lower.includes('office') || lower.includes('365')) pName = 'Microsoft Office 365';
-        else if (lower.includes('شرق')) pName = 'قوانين الشرق';
-        else pName = plan?.name || 'أخرى';
-      }
-
-      if (!platMap[pName]) {
-        platMap[pName] = { 
-          name: pName, 
-          color: '#6366f1', 
-          revenue: 0, 
-          cost: 0, 
-          totalSeats: 0,
-          activeSeats: 0,
-          totalAccounts: 0,
-          activeAccounts: 0,
-          customerIds: new Set() 
-        };
-      }
-
-      const revenue = getAccountRevenue ? getAccountRevenue(acc) : parseFloat(acc.revenue ?? acc.price ?? 0);
-      const seats = parseInt(acc.seatsCount) || 1;
-      const custId = acc.customerId || acc.customerName || 'unknown';
-
-      platMap[pName].revenue += revenue;
-      platMap[pName].totalSeats += seats;
-      platMap[pName].totalAccounts++;
-      platMap[pName].customerIds.add(custId);
-
-      const st = getAccountStatus ? getAccountStatus(acc) : { status: 'active' };
-      if (st.status !== 'expired') {
-        platMap[pName].activeSeats += seats;
-        platMap[pName].activeAccounts++;
-      }
-    });
-
-    const platformList = Object.values(platMap)
-      .map(p => ({
-        ...p,
-        uniqueCustomersCount: p.customerIds ? p.customerIds.size : 0,
-        netProfit: p.revenue - p.cost,
-        profitMargin: p.revenue > 0 ? Math.round(((p.revenue - p.cost) / p.revenue) * 100) : 0
-      }))
-      .sort((a, b) => b.revenue - a.revenue);
-
-    const plansWithExpiry = activePlans.map(p => ({
-      ...p,
-      expiryInfo: getPlanExpiryInfo(p)
-    })).sort((a, b) => (a.expiryInfo.daysLeft || 999) - (b.expiryInfo.daysLeft || 999));
-
-    const recent = [...accounts]
-      .sort((a, b) => new Date(b.startDate || 0) - new Date(a.startDate || 0))
-      .slice(0, 10);
-
-    return {
-      totalRevenue: portfolio.totalRevenue,
-      totalCost: portfolio.totalCost,
-      netProfit: portfolio.netProfit,
-      profitMargin: portfolio.profitMargin,
-      totalSeats: totSeats,
-      activeSeats: actSeats,
-      warningSeats: warnSeats,
-      expiredSeats: expSeats,
-      uniqueCustomersCount: allCustomerIds.size,
-      uniqueActiveCustomersCount: activeCustomerIds.size,
-      displayedSeatsCount: targetSeatsCount,
-      platformFinancials: platformList,
-      recentAccounts: recent,
-      expiringSoonAccounts: expiringSoon.slice(0, 8),
-      activePlansWithExpiry: plansWithExpiry
-    };
-  }, [accounts, plans, platforms, dashboardMode]);
+  } = useMemo(
+    () => calculatePortfolioFinancials(accounts, plans, platforms, dashboardMode, accountingBasis),
+    [accounts, plans, platforms, dashboardMode, accountingBasis]
+  );
 
   const maxPlatformRev = Math.max(...platformFinancials.map(p => Math.max(p.revenue, p.cost)), 1);
   const activePercent = totalSeats > 0 ? Math.round((activeSeats / totalSeats) * 100) : 0;
@@ -254,33 +81,72 @@ export const DashboardView = ({ onViewCustomer, onViewPlan }) => {
 
   return (
     <div className="space-y-4 max-w-7xl mx-auto pb-10">
-      {/* 1. Perspective Switcher & Real-time Indicator - Zero Repetition */}
-      <div className="flex flex-col sm:flex-row justify-between items-stretch sm:items-center gap-2">
-        {/* Compact Perspective Switcher (Zero text cutoff on mobile) */}
-        <div className="flex items-center p-1 bg-slate-900/90 rounded-2xl border border-slate-800 text-xs font-bold w-full sm:w-auto shadow-inner">
-          <button
-            onClick={() => setDashboardMode('active')}
-            className={`flex-1 sm:flex-none px-3 sm:px-4 py-1.5 rounded-xl transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
-              dashboardMode === 'active'
-                ? 'bg-gradient-to-r from-emerald-600 to-teal-600 text-white shadow-md font-black'
-                : 'text-slate-400 hover:text-white'
-            }`}
-          >
-            <Activity className="w-3.5 h-3.5 shrink-0" />
-            <span>النشط ({activeSeats} مقعد)</span>
-          </button>
+      {/* 1. Perspective Switcher & Accounting Basis Selector */}
+      <div className="flex flex-col lg:flex-row justify-between items-stretch lg:items-center gap-2">
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+          {/* Scope Switcher: Active vs Comprehensive */}
+          <div className="flex items-center p-1 bg-slate-900/90 rounded-2xl border border-slate-800 text-xs font-bold shadow-inner">
+            <button
+              onClick={() => setDashboardMode('active')}
+              className={`flex-1 sm:flex-none px-3 py-1.5 rounded-xl transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
+                dashboardMode === 'active'
+                  ? 'bg-gradient-to-r from-emerald-600 to-teal-600 text-white shadow-md font-black'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              <Activity className="w-3.5 h-3.5 shrink-0" />
+              <span>النشط ({activeSeats})</span>
+            </button>
 
-          <button
-            onClick={() => setDashboardMode('cumulative')}
-            className={`flex-1 sm:flex-none px-3 sm:px-4 py-1.5 rounded-xl transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
-              dashboardMode === 'cumulative'
-                ? 'bg-gradient-to-r from-indigo-600 to-purple-600 text-white shadow-md font-black'
-                : 'text-slate-400 hover:text-white'
-            }`}
-          >
-            <History className="w-3.5 h-3.5 shrink-0" />
-            <span>الشامل ({totalSeats} مقعد)</span>
-          </button>
+            <button
+              onClick={() => setDashboardMode('cumulative')}
+              className={`flex-1 sm:flex-none px-3 py-1.5 rounded-xl transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
+                dashboardMode === 'cumulative'
+                  ? 'bg-gradient-to-r from-indigo-600 to-purple-600 text-white shadow-md font-black'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              <History className="w-3.5 h-3.5 shrink-0" />
+              <span>الشامل ({totalSeats})</span>
+            </button>
+          </div>
+
+          {/* Accounting Basis Switcher: Cash Flow | Accrual P&L | Projected Cycle */}
+          <div className="flex items-center p-1 bg-slate-900/90 rounded-2xl border border-slate-800 text-[11px] font-bold shadow-inner">
+            <button
+              onClick={() => setAccountingBasis('cash')}
+              title="التدفق النقدي الفعلي: المحصل نقداً - المدفوع فعلياً للمزود حتى اليوم"
+              className={`flex-1 sm:flex-none px-2.5 py-1.5 rounded-xl transition-all cursor-pointer ${
+                accountingBasis === 'cash'
+                  ? 'bg-indigo-600 text-white shadow-sm font-black'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              نقدي ({cashFlow.netCashFlow >= 0 ? '+' : ''}{cashFlow.netCashFlow.toLocaleString()})
+            </button>
+            <button
+              onClick={() => setAccountingBasis('accrual')}
+              title="الربح المستحق (Accrual P&L): الإيراد المكتسب زمنياً - التكلفة المستحقة حتى اليوم"
+              className={`flex-1 sm:flex-none px-2.5 py-1.5 rounded-xl transition-all cursor-pointer ${
+                accountingBasis === 'accrual'
+                  ? 'bg-indigo-600 text-white shadow-sm font-black'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              مستحق ({accrual.netAccruedProfit >= 0 ? '+' : ''}{accrual.netAccruedProfit.toLocaleString()})
+            </button>
+            <button
+              onClick={() => setAccountingBasis('projected')}
+              title="الربح المتوقع بنهاية الدورة: قيمة العقود - كامل التزامات المزود لتغطيتها"
+              className={`flex-1 sm:flex-none px-2.5 py-1.5 rounded-xl transition-all cursor-pointer ${
+                accountingBasis === 'projected'
+                  ? 'bg-indigo-600 text-white shadow-sm font-black'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              متوقع ({projected.netProjectedProfit >= 0 ? '+' : ''}{projected.netProjectedProfit.toLocaleString()})
+            </button>
+          </div>
         </div>
 
         <div className="flex items-center gap-2 text-xs text-slate-500 font-sans justify-end">
@@ -297,7 +163,18 @@ export const DashboardView = ({ onViewCustomer, onViewPlan }) => {
         <div className="flex flex-col sm:flex-row gap-2">
           {uncoveredPlatforms.length > 0 && (
             <button
-              onClick={() => setActiveTab('platforms')}
+              onClick={() => {
+                setActiveTab('platforms');
+                const targetName = uncoveredPlatforms[0]?.name;
+                if (targetName) {
+                  setHighlightedPlatform(targetName);
+                  setTimeout(() => {
+                    const el = document.getElementById(`platform-card-${targetName}`);
+                    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                  }, 60);
+                  setTimeout(() => setHighlightedPlatform(null), 3500);
+                }
+              }}
               className="flex-1 px-3.5 py-2 rounded-xl bg-rose-500/10 border border-rose-500/25 text-rose-300 text-xs font-bold flex items-center justify-between cursor-pointer group hover:bg-rose-500/15 transition-colors"
             >
               <div className="flex items-center gap-2">
@@ -494,7 +371,15 @@ export const DashboardView = ({ onViewCustomer, onViewPlan }) => {
                 const isProfitable = plat.netProfit >= 0;
 
                 return (
-                  <div key={plat.name} className="p-3.5 rounded-2xl bg-slate-900/70 border border-slate-800/80 hover:border-slate-700 transition-all">
+                  <div
+                    key={plat.name}
+                    id={`platform-card-${plat.name}`}
+                    className={`p-3.5 rounded-2xl bg-slate-900/70 border transition-all ${
+                      highlightedPlatform === plat.name
+                        ? 'border-rose-500 ring-2 ring-rose-500/40 bg-rose-950/20'
+                        : 'border-slate-800/80 hover:border-slate-700'
+                    }`}
+                  >
                     {/* Header line of platform */}
                     <div className="flex items-center justify-between text-xs font-bold mb-2">
                       <div className="flex items-center gap-2">
@@ -576,8 +461,8 @@ export const DashboardView = ({ onViewCustomer, onViewPlan }) => {
               <DonutChart data={platformFinancials} totalRevenue={totalRevenue} />
             </div>
 
-            {/* Top Performer Card */}
-            {platformFinancials[0] && (
+            {/* Top Performer Card (Sorted strictly by Net Profit!) */}
+            {topProfitablePlatform && (
               <div className="pt-3 border-t border-slate-800">
                 <div className="p-3 rounded-xl bg-gradient-to-r from-amber-500/10 to-indigo-500/10 border border-amber-500/20 flex items-center justify-between">
                   <div className="flex items-center gap-2.5">
@@ -586,11 +471,11 @@ export const DashboardView = ({ onViewCustomer, onViewPlan }) => {
                     </div>
                     <div>
                       <span className="text-[9px] text-slate-400 block font-bold">الأكثر ربحية</span>
-                      <strong className="text-xs text-white block">{platformFinancials[0].name}</strong>
+                      <strong className="text-xs text-white block">{topProfitablePlatform.name}</strong>
                     </div>
                   </div>
-                  <span className="text-xs font-black text-emerald-400 font-sans">
-                    +{platformFinancials[0].netProfit.toLocaleString()} ج.م
+                  <span className={`text-xs font-black font-sans ${topProfitablePlatform.netProfit >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                    {topProfitablePlatform.netProfit >= 0 ? '+' : ''}{topProfitablePlatform.netProfit.toLocaleString()} ج.م
                   </span>
                 </div>
               </div>

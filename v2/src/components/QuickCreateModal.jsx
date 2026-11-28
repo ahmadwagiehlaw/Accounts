@@ -17,7 +17,7 @@ import {
 import { useData } from '../context/DataContext';
 import { SearchableSelect } from './SearchableSelect';
 import { LookupSelector } from './LookupSelector';
-import { DURATION_PRESETS, getPlanSeatPrice, getPlanExpiryInfo } from '../services/financials';
+import { DURATION_PRESETS, getPlanSeatPrice, getPlanExpiryInfo, getPlanPriceLabel, getAccountStatus } from '../services/financials';
 
 export const QuickCreateModal = ({ 
   isOpen, 
@@ -29,6 +29,7 @@ export const QuickCreateModal = ({
   const { 
     customers = [], 
     plans = [], 
+    accounts = [],
     platforms = [], 
     jobTitles = [],
     workplaces = [],
@@ -118,16 +119,28 @@ export const QuickCreateModal = ({
   }, [customers]);
 
   const planOptions = useMemo(() => {
-    return plans.map(p => {
-      const plat = platforms.find(pl => pl.id === p.platformId);
-      return {
-        value: p.id,
-        label: p.name || 'خطة بدون اسم',
-        sublabel: [plat?.name, p.priceMonthly ? `${p.priceMonthly} ج.م/شهر` : ''].filter(Boolean).join(' • '),
-        extra: plat?.name || ''
-      };
-    });
-  }, [plans, platforms]);
+    return plans
+      .filter(p => !p.isArchived && p.status !== 'archived')
+      .map(p => {
+        const plat = platforms.find(pl => pl.id === p.platformId);
+        const priceLabel = getPlanPriceLabel(p);
+        const usedSeats = accounts
+          .filter(a => a.servicePlanId === p.id && getAccountStatus(a).status !== 'expired')
+          .reduce((s, a) => s + (parseInt(a.seatsCount) || 1), 0);
+        const maxSeats = parseInt(p.maxMembers || 5);
+        return {
+          value: p.id,
+          label: p.name || 'خطة بدون اسم',
+          sublabel: [
+            plat?.name,
+            p.email || null,
+            `${usedSeats}/${maxSeats} مقاعد`,
+            priceLabel
+          ].filter(Boolean).join(' • '),
+          extra: [plat?.name, p.email].filter(Boolean).join(' ')
+        };
+      });
+  }, [plans, platforms, accounts]);
 
   const platformOptions = useMemo(() => {
     return platforms.filter(p => !p.isHidden).map(p => ({
@@ -169,8 +182,15 @@ export const QuickCreateModal = ({
       }
     }
 
-    return { plan, expiry, isOver, overDays, remainingDaysInPlan };
-  }, [subForm.servicePlanId, subForm.startDate, subForm.durationDays, plans]);
+    const activeSeatsUsed = accounts
+      .filter(a => a.servicePlanId === plan.id && getAccountStatus(a).status !== 'expired')
+      .reduce((sum, a) => sum + (parseInt(a.seatsCount) || 1), 0);
+    const maxCapacity = parseInt(plan.maxMembers || 0);
+    const requestedSeats = parseInt(subForm.seatsCount) || 1;
+    const willOverbook = maxCapacity > 0 && (activeSeatsUsed + requestedSeats) > maxCapacity;
+
+    return { plan, expiry, isOver, overDays, remainingDaysInPlan, activeSeatsUsed, maxCapacity, willOverbook };
+  }, [subForm.servicePlanId, subForm.startDate, subForm.durationDays, subForm.seatsCount, plans, accounts]);
 
   // --------------------------------------------------------------------------
   // Handlers
@@ -357,13 +377,13 @@ export const QuickCreateModal = ({
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-black/80 backdrop-blur-md select-none animate-in">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-black/90 select-none animate-in">
       <div 
         className="fixed inset-0 -z-10" 
         onClick={onClose} 
       />
 
-      <div className="w-full max-w-lg bg-[#0b1120] border border-slate-800 rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[92vh]">
+      <div className="w-full max-w-lg bg-[#0a0f1d] border border-slate-700/80 rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[92vh]">
         {/* Top Header & iOS-Style Segmented Tabs */}
         <div className="p-4 sm:p-5 border-b border-slate-800/80 bg-slate-900/70 space-y-3">
           <div className="flex items-center justify-between">
@@ -512,6 +532,16 @@ export const QuickCreateModal = ({
                 </div>
               </div>
 
+              {/* Overbooking Capacity Alert */}
+              {selectedPlanInfo?.willOverbook && (
+                <div className="p-2.5 rounded-2xl bg-rose-500/15 border border-rose-500/35 text-rose-200 text-[11px] font-bold flex items-center gap-2">
+                  <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
+                  <span>
+                    تنبيه تجاوز السعة: المحجوز حالياً ({selectedPlanInfo.activeSeatsUsed}) + المطلوب ({subForm.seatsCount || 1}) يتجاوز سعة الخطة ({selectedPlanInfo.maxCapacity} مقعد).
+                  </span>
+                </div>
+              )}
+
               {/* Seats Counter & Stepper */}
               <div className="p-2.5 rounded-2xl bg-slate-900/70 border border-slate-800 flex items-center justify-between gap-3">
                 <div className="flex items-center gap-2">
@@ -591,28 +621,7 @@ export const QuickCreateModal = ({
                 </div>
               </div>
 
-              {/* Compact Non-Intrusive Expiry Warning */}
-              {selectedPlanInfo?.isOver && (
-                <div className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/25 flex items-center justify-between gap-2 text-amber-300 text-xs font-sans">
-                  <div className="flex items-center gap-1.5 truncate">
-                    <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-                    <span className="text-[11px] truncate">
-                      يتجاوز نهاية الخطة ({selectedPlanInfo.expiry.expiryDate})
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setSubForm(prev => ({
-                      ...prev,
-                      durationDays: selectedPlanInfo.remainingDaysInPlan,
-                      durationPreset: 'custom'
-                    }))}
-                    className="text-[10px] px-2 py-0.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 font-black shrink-0 cursor-pointer"
-                  >
-                    مطابقة الخطة ({selectedPlanInfo.remainingDaysInPlan} يوم)
-                  </button>
-                </div>
-              )}
+              {/* Start Date & Days End */}
 
               {/* Amount & Paid Checkbox */}
               <div className="grid grid-cols-2 gap-3 items-center">
@@ -793,25 +802,34 @@ export const QuickCreateModal = ({
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-[11px] font-bold text-slate-300 mb-1">التكلفة الشهرية (ج.م)</label>
-                  <input
-                    type="number"
-                    step="any"
-                    value={planForm.monthlyCost}
-                    onChange={(e) => setPlanForm({ ...planForm, monthlyCost: e.target.value })}
-                    placeholder="0"
-                    className="w-full bg-slate-900 border border-slate-700/80 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-indigo-500 font-sans"
-                  />
+                  <label className="block text-[11px] font-bold text-slate-300 mb-1">دورة دفع المنصة</label>
+                  <select
+                    value={planForm.billingCycle}
+                    onChange={(e) => setPlanForm({ ...planForm, billingCycle: e.target.value })}
+                    className="w-full bg-slate-900 border border-slate-700/80 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-indigo-500"
+                  >
+                    <option value="monthly">أدفع شهرياً</option>
+                    <option value="yearly">أدفع سنوياً</option>
+                  </select>
                 </div>
 
                 <div>
-                  <label className="block text-[11px] font-bold text-slate-300 mb-1">سعر بيع المقعد (ج.م)</label>
+                  <label className="block text-[11px] font-bold text-slate-300 mb-1">
+                    {planForm.billingCycle === 'yearly' ? 'التكلفة السنوية عليك (ج.م)' : 'التكلفة الشهرية عليك (ج.م)'}
+                  </label>
                   <input
                     type="number"
                     step="any"
-                    value={planForm.priceMonthly}
-                    onChange={(e) => setPlanForm({ ...planForm, priceMonthly: e.target.value })}
-                    placeholder="0"
+                    value={planForm.billingCycle === 'yearly' ? planForm.yearlyCost : planForm.monthlyCost}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      if (planForm.billingCycle === 'yearly') {
+                        setPlanForm({ ...planForm, yearlyCost: val, monthlyCost: val ? Math.round(val / 12) : '' });
+                      } else {
+                        setPlanForm({ ...planForm, monthlyCost: val, yearlyCost: val ? Math.round(val * 12) : '' });
+                      }
+                    }}
+                    placeholder="ما تدفعه فعلياً"
                     className="w-full bg-slate-900 border border-slate-700/80 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-indigo-500 font-sans"
                   />
                 </div>
@@ -819,7 +837,33 @@ export const QuickCreateModal = ({
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-[11px] font-bold text-slate-300 mb-1">إجمالي المقاعد المتاحة</label>
+                  <label className="block text-[11px] font-bold text-slate-300 mb-1">سعر البيع الشهري للمقعد</label>
+                  <input
+                    type="number"
+                    step="any"
+                    value={planForm.priceMonthly}
+                    onChange={(e) => setPlanForm({ ...planForm, priceMonthly: e.target.value })}
+                    placeholder="اختياري (مثلاً 120)"
+                    className="w-full bg-slate-900 border border-slate-700/80 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-indigo-500 font-sans"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-300 mb-1">سعر البيع السنوي للمقعد</label>
+                  <input
+                    type="number"
+                    step="any"
+                    value={planForm.priceYearly}
+                    onChange={(e) => setPlanForm({ ...planForm, priceYearly: e.target.value })}
+                    placeholder="اختياري (مثلاً 1200)"
+                    className="w-full bg-slate-900 border border-slate-700/80 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-indigo-500 font-sans"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-300 mb-1">الحد الأقصى للمقاعد</label>
                   <input
                     type="number"
                     min="1"
@@ -830,12 +874,13 @@ export const QuickCreateModal = ({
                 </div>
 
                 <div>
-                  <label className="block text-[11px] font-bold text-slate-300 mb-1">إيميل الخطة (اختياري)</label>
+                  <label className="block text-[11px] font-bold text-slate-300 mb-1">إيميل الأكونت المرجعي</label>
                   <input
-                    type="text"
+                    type="email"
+                    dir="ltr"
                     value={planForm.email}
                     onChange={(e) => setPlanForm({ ...planForm, email: e.target.value })}
-                    placeholder="email@example.com"
+                    placeholder="account@gmail.com"
                     className="w-full bg-slate-900 border border-slate-700/80 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-indigo-500 font-sans"
                   />
                 </div>

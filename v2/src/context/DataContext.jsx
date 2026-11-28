@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, useMemo, useCallback } from 'react';
+import React, { createContext, useContext, useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { initialPlatforms } from '../services/defaults';
 import { 
   db, 
@@ -13,14 +13,38 @@ import {
   doc, 
   setDoc, 
   deleteDoc, 
-  updateDoc 
+  updateDoc,
+  writeBatch
 } from 'firebase/firestore';
 import { getPlanCost, getAccountRevenue, getAccountStatus } from '../services/financials';
 
 const DEFAULT_JOBS = ['مستشار', 'محامي', 'باحث أكاديمي', 'مهندس برمجيات', 'طبيب', 'مدير أعمال', 'محاسب قانوني'];
 const DEFAULT_WORKS = ['هيئة قضايا الدولة', 'مجلس الدولة', 'النيابة العامة', 'جامعة القاهرة', 'وزارة العدل', 'مكتب استشارات'];
+const BATCH_LIMIT = 450; // Safe margin under Firestore's 500 ops/batch limit
 
 const DataContext = createContext(null);
+
+// Helper: execute an array of batch operations safely in chunks of 450
+const commitInBatches = async (firestoreDb, ops = []) => {
+  if (!firestoreDb || ops.length === 0) return 0;
+  let committed = 0;
+  for (let i = 0; i < ops.length; i += BATCH_LIMIT) {
+    const chunk = ops.slice(i, i + BATCH_LIMIT);
+    const batch = writeBatch(firestoreDb);
+    chunk.forEach((op) => {
+      if (op.type === 'set') {
+        batch.set(op.ref, op.data, op.options || { merge: true });
+      } else if (op.type === 'update') {
+        batch.update(op.ref, op.data);
+      } else if (op.type === 'delete') {
+        batch.delete(op.ref);
+      }
+    });
+    await batch.commit();
+    committed += chunk.length;
+  }
+  return committed;
+};
 
 export const DataProvider = ({ children }) => {
   // Auth state
@@ -35,6 +59,17 @@ export const DataProvider = ({ children }) => {
   const [rawAccounts, setRawAccounts] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
   const [firestoreError, setFirestoreError] = useState(null);
+
+  // Refs to keep callbacks stable without stale closures
+  const rawPlatformsRef = useRef(rawPlatforms);
+  const rawPlansRef = useRef(rawPlans);
+  const rawAccountsRef = useRef(rawAccounts);
+  const currentUserRef = useRef(currentUser);
+
+  rawPlatformsRef.current = rawPlatforms;
+  rawPlansRef.current = rawPlans;
+  rawAccountsRef.current = rawAccounts;
+  currentUserRef.current = currentUser;
 
   // Lookups: Job Titles & Workplaces (Synced with Firestore & localStorage)
   const [jobTitles, setJobTitles] = useState(() => {
@@ -67,7 +102,6 @@ export const DataProvider = ({ children }) => {
       setCurrentUser(user);
       setAuthLoading(false);
       if (!user) {
-        // Not logged in -> don't attempt Firestore calls that trigger permission-denied
         setIsLoading(false);
       }
     });
@@ -78,7 +112,6 @@ export const DataProvider = ({ children }) => {
   // Listen to Firestore once authenticated
   useEffect(() => {
     if (!db || !currentUser) {
-      // Check if we can load from localStorage (migration or cached data)
       try {
         const localPlatforms = localStorage.getItem('submaster_platforms');
         const localPlans = localStorage.getItem('submaster_service_plans');
@@ -168,8 +201,8 @@ export const DataProvider = ({ children }) => {
     return () => unsubs.forEach(u => u && u());
   }, [currentUser]);
 
-  // Auth actions
-  const login = async (email, password) => {
+  // Stable Auth actions
+  const login = useCallback(async (email, password) => {
     if (!auth) throw new Error("Firebase Auth غير مهيأ");
     setAuthError(null);
     try {
@@ -179,226 +212,276 @@ export const DataProvider = ({ children }) => {
       setAuthError(err.message);
       throw err;
     }
-  };
+  }, []);
 
-  const logout = async () => {
+  const logout = useCallback(async () => {
     if (!auth) return;
     await signOut(auth);
     setRawPlans([]);
     setRawAccounts([]);
     setRawCustomers([]);
-  };
+  }, []);
 
-  // Actions
-  const savePlan = async (plan) => {
+  // Stable CRUD actions wrapped in useCallback to prevent tree-wide re-renders
+  const savePlan = useCallback(async (plan) => {
     if (!db) return;
     const id = plan.id || 'plan_' + Date.now();
     await setDoc(doc(db, 'servicePlans', id), { ...plan, id }, { merge: true });
-  };
+  }, []);
 
-  const archivePlan = async (id, shouldArchive = true) => {
+  const archivePlan = useCallback(async (id, shouldArchive = true) => {
     if (!db) return;
     await updateDoc(doc(db, 'servicePlans', id), { 
       status: shouldArchive ? 'archived' : 'active',
-      isArchived: shouldArchive 
+      isArchived: shouldArchive,
+      archivedAt: shouldArchive ? new Date().toISOString() : null
     });
-  };
+  }, []);
 
-  const deletePlan = async (id) => {
+  const deletePlan = useCallback(async (id) => {
     if (!db) return;
     await deleteDoc(doc(db, 'servicePlans', id));
-  };
+  }, []);
 
-  const saveAccount = async (acc) => {
+  const saveAccount = useCallback(async (acc) => {
     if (!db) return;
     const id = acc.id || 'acc_' + Date.now();
     await setDoc(doc(db, 'accounts', id), { ...acc, id }, { merge: true });
-  };
+  }, []);
 
-  const deleteAccount = async (id) => {
+  // Additive renewal helper: preserves old contract period in renewalsHistory before updating
+  const renewAccountWithHistory = useCallback(async (existingAcc, { newStartDate, newDurationDays, newAmount, isPaid = true, newSeatsCount }) => {
+    if (!db || !existingAcc?.id) return;
+    const prevHistory = Array.isArray(existingAcc.renewalsHistory) ? existingAcc.renewalsHistory : [];
+    const archivedPeriod = {
+      renewalId: 'ren_' + Date.now(),
+      renewedAt: new Date().toISOString(),
+      periodStartDate: existingAcc.startDate || new Date().toISOString().split('T')[0],
+      durationDays: parseInt(existingAcc.durationDays || 30),
+      amountPaid: parseFloat(existingAcc.revenue ?? existingAcc.price ?? 0),
+      seatsCount: parseInt(existingAcc.seatsCount || 1),
+      isPaid: existingAcc.isPaid !== false
+    };
+
+    const updated = {
+      ...existingAcc,
+      startDate: newStartDate,
+      durationDays: parseInt(newDurationDays || existingAcc.durationDays || 30),
+      price: parseFloat(newAmount ?? existingAcc.price ?? 0),
+      revenue: parseFloat(newAmount ?? existingAcc.revenue ?? existingAcc.price ?? 0),
+      seatsCount: parseInt(newSeatsCount ?? existingAcc.seatsCount ?? 1),
+      isPaid,
+      renewalsHistory: [...prevHistory, archivedPeriod],
+      updatedAt: new Date().toISOString()
+    };
+
+    await setDoc(doc(db, 'accounts', existingAcc.id), updated, { merge: true });
+  }, []);
+
+  const deleteAccount = useCallback(async (id) => {
     if (!db) return;
     await deleteDoc(doc(db, 'accounts', id));
-  };
+  }, []);
 
-  const saveCustomer = async (cust) => {
+  const saveCustomer = useCallback(async (cust) => {
     if (!db) return;
     const id = cust.id || 'cust_' + Date.now();
     await setDoc(doc(db, 'customers', id), { ...cust, id }, { merge: true });
-  };
+  }, []);
 
-  const deleteCustomer = async (id) => {
+  const deleteCustomer = useCallback(async (id) => {
     if (!db) return;
     await deleteDoc(doc(db, 'customers', id));
-  };
+  }, []);
 
-  const savePlatform = async (plat) => {
+  const savePlatform = useCallback(async (plat) => {
     if (!db) return;
     const id = plat.id || 'plat_' + Date.now();
     await setDoc(doc(db, 'platforms', id), { ...plat, id }, { merge: true });
-  };
+  }, []);
 
-  const deletePlatform = async (id) => {
+  const deletePlatform = useCallback(async (id) => {
     if (!db) return;
     await deleteDoc(doc(db, 'platforms', id));
-  };
+  }, []);
 
-  const togglePlatformVisibility = async (id, isHidden) => {
+  const togglePlatformVisibility = useCallback(async (id, isHidden) => {
     if (!db || !id) return;
     await updateDoc(doc(db, 'platforms', id), { isHidden: !!isHidden });
-  };
+  }, []);
 
-  const cleanupDuplicatePlatforms = async () => {
-    if (!db || rawPlatforms.length === 0) return 0;
-    
+  // Batched duplicate platform cleanup (atomic & fast)
+  const cleanupDuplicatePlatforms = useCallback(async () => {
+    const platformsList = rawPlatformsRef.current;
+    const plansList = rawPlansRef.current;
+    if (!db || platformsList.length === 0) return 0;
+
     const groups = {};
-    rawPlatforms.forEach(p => {
+    platformsList.forEach(p => {
       const key = (p.name || '').trim().toLowerCase();
       if (!groups[key]) groups[key] = [];
       groups[key].push(p);
     });
 
+    const ops = [];
     let deletedCount = 0;
 
-    for (const [key, group] of Object.entries(groups)) {
+    for (const group of Object.values(groups)) {
       if (group.length > 1) {
-        // Find if any platform is already linked to active plans
-        let primary = group.find(p => rawPlans.some(plan => plan.platformId === p.id));
+        let primary = group.find(p => plansList.some(plan => plan.platformId === p.id));
         if (!primary) primary = group[0];
 
         const duplicates = group.filter(p => p.id !== primary.id);
-
         for (const dup of duplicates) {
-          // Re-link any plans pointing to duplicate
-          const affectedPlans = rawPlans.filter(plan => plan.platformId === dup.id);
-          for (const plan of affectedPlans) {
-            await updateDoc(doc(db, 'servicePlans', plan.id), { platformId: primary.id });
-          }
-
-          // Delete duplicate platform document
-          await deleteDoc(doc(db, 'platforms', dup.id));
+          const affectedPlans = plansList.filter(plan => plan.platformId === dup.id);
+          affectedPlans.forEach(plan => {
+            ops.push({ type: 'update', ref: doc(db, 'servicePlans', plan.id), data: { platformId: primary.id } });
+          });
+          ops.push({ type: 'delete', ref: doc(db, 'platforms', dup.id) });
           deletedCount++;
         }
       }
     }
 
+    if (ops.length > 0) {
+      await commitInBatches(db, ops);
+    }
     return deletedCount;
-  };
+  }, []);
 
-  const mergeLegacyPlans = async (targetPlanId, sourcePlanIds) => {
+  // Batched legacy plans merge
+  const mergeLegacyPlans = useCallback(async (targetPlanId, sourcePlanIds) => {
+    const accountsList = rawAccountsRef.current;
     if (!db || !targetPlanId || !sourcePlanIds || sourcePlanIds.length === 0) return 0;
+
+    const ops = [];
     let movedCount = 0;
+
     for (const srcId of sourcePlanIds) {
-      const affectedAccounts = rawAccounts.filter(a => a.servicePlanId === srcId);
-      for (const acc of affectedAccounts) {
-        await updateDoc(doc(db, 'accounts', acc.id), { servicePlanId: targetPlanId });
+      const affectedAccounts = accountsList.filter(a => a.servicePlanId === srcId);
+      affectedAccounts.forEach(acc => {
+        ops.push({ type: 'update', ref: doc(db, 'accounts', acc.id), data: { servicePlanId: targetPlanId } });
         movedCount++;
-      }
-      await deleteDoc(doc(db, 'servicePlans', srcId));
+      });
+      ops.push({ type: 'delete', ref: doc(db, 'servicePlans', srcId) });
+    }
+
+    if (ops.length > 0) {
+      await commitInBatches(db, ops);
     }
     return movedCount;
-  };
+  }, []);
 
-  // Import JSON bundle
-  const importFullBackup = async (data) => {
-    if (!data) return false;
-    let imported = 0;
-    if (data.platforms && Array.isArray(data.platforms)) {
-      for (const p of data.platforms) {
-        await setDoc(doc(db, 'platforms', p.id || 'plat_' + Math.random()), p, { merge: true });
-        imported++;
-      }
-    }
-    if (data.servicePlans && Array.isArray(data.servicePlans)) {
-      for (const sp of data.servicePlans) {
-        await setDoc(doc(db, 'servicePlans', sp.id || 'plan_' + Math.random()), sp, { merge: true });
-        imported++;
-      }
-    }
-    if (data.customers && Array.isArray(data.customers)) {
-      for (const c of data.customers) {
-        await setDoc(doc(db, 'customers', c.id || 'cust_' + Math.random()), c, { merge: true });
-        imported++;
-      }
-    }
-    if (data.accounts && Array.isArray(data.accounts)) {
-      for (const a of data.accounts) {
-        await setDoc(doc(db, 'accounts', a.id || 'acc_' + Math.random()), a, { merge: true });
-        imported++;
-      }
-    }
-    return imported;
-  };
+  // Batched full JSON backup import (up to 450 docs per Firestore writeBatch)
+  const importFullBackup = useCallback(async (data) => {
+    if (!db || !data) return false;
+    const ops = [];
 
-  const saveJobTitles = async (newJobs) => {
+    if (Array.isArray(data.platforms)) {
+      data.platforms.forEach((p, idx) => {
+        const id = p.id || `plat_${Date.now()}_${idx}`;
+        ops.push({ type: 'set', ref: doc(db, 'platforms', id), data: { ...p, id }, options: { merge: true } });
+      });
+    }
+    if (Array.isArray(data.servicePlans)) {
+      data.servicePlans.forEach((sp, idx) => {
+        const id = sp.id || `plan_${Date.now()}_${idx}`;
+        ops.push({ type: 'set', ref: doc(db, 'servicePlans', id), data: { ...sp, id }, options: { merge: true } });
+      });
+    }
+    if (Array.isArray(data.customers)) {
+      data.customers.forEach((c, idx) => {
+        const id = c.id || `cust_${Date.now()}_${idx}`;
+        ops.push({ type: 'set', ref: doc(db, 'customers', id), data: { ...c, id }, options: { merge: true } });
+      });
+    }
+    if (Array.isArray(data.accounts)) {
+      data.accounts.forEach((a, idx) => {
+        const id = a.id || `acc_${Date.now()}_${idx}`;
+        ops.push({ type: 'set', ref: doc(db, 'accounts', id), data: { ...a, id }, options: { merge: true } });
+      });
+    }
+
+    return await commitInBatches(db, ops);
+  }, []);
+
+  const saveJobTitles = useCallback(async (newJobs) => {
     setJobTitles(newJobs);
     localStorage.setItem('submaster_job_titles', JSON.stringify(newJobs));
-    if (db && currentUser) {
+    if (db && currentUserRef.current) {
       try {
         await setDoc(doc(db, 'settings', 'lookups'), { jobs: newJobs }, { merge: true });
       } catch (err) {
         console.warn('Failed to sync job titles to cloud:', err);
       }
     }
-  };
+  }, []);
 
-  const saveWorkplaces = async (newWorks) => {
+  const saveWorkplaces = useCallback(async (newWorks) => {
     setWorkplaces(newWorks);
     localStorage.setItem('submaster_workplaces', JSON.stringify(newWorks));
-    if (db && currentUser) {
+    if (db && currentUserRef.current) {
       try {
         await setDoc(doc(db, 'settings', 'lookups'), { workplaces: newWorks }, { merge: true });
       } catch (err) {
         console.warn('Failed to sync workplaces to cloud:', err);
       }
     }
-  };
+  }, []);
 
-  // Single source of truth for contract status: computed once per accounts snapshot,
-  // so every screen shows identical numbers and avoids recomputing dates per render.
+  // Single source of truth for contract status
   const statusById = useMemo(() => {
     const map = new Map();
     rawAccounts.forEach(a => { if (a?.id) map.set(a.id, getAccountStatus(a)); });
     return map;
   }, [rawAccounts]);
+
   const cachedGetAccountStatus = useCallback(
     (acc) => (acc && statusById.get(acc.id)) || getAccountStatus(acc),
     [statusById]
   );
 
   const value = useMemo(() => ({
-      currentUser,
-      authLoading,
-      authError,
-      login,
-      logout,
-      isLoading,
-      firestoreError,
-      platforms: Array.isArray(rawPlatforms) ? rawPlatforms : [],
-      plans: Array.isArray(rawPlans) ? rawPlans : [],
-      customers: Array.isArray(rawCustomers) ? rawCustomers : [],
-      accounts: Array.isArray(rawAccounts) ? rawAccounts : [],
-      jobTitles: Array.isArray(jobTitles) ? jobTitles : DEFAULT_JOBS,
-      workplaces: Array.isArray(workplaces) ? workplaces : DEFAULT_WORKS,
-      saveJobTitles,
-      saveWorkplaces,
-      getAccountStatus: cachedGetAccountStatus,
-      getPlanCost,
-      getAccountRevenue,
-      savePlan,
-      archivePlan,
-      deletePlan,
-      saveAccount,
-      deleteAccount,
-      saveCustomer,
-      deleteCustomer,
-      savePlatform,
-      deletePlatform,
-      togglePlatformVisibility,
-      cleanupDuplicatePlatforms,
-      mergeLegacyPlans,
-      importFullBackup
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- actions only close over raw state listed here
-  }), [currentUser, authLoading, authError, isLoading, firestoreError, rawPlatforms, rawPlans, rawCustomers, rawAccounts, jobTitles, workplaces, cachedGetAccountStatus]);
+    currentUser,
+    authLoading,
+    authError,
+    login,
+    logout,
+    isLoading,
+    firestoreError,
+    platforms: Array.isArray(rawPlatforms) ? rawPlatforms : [],
+    plans: Array.isArray(rawPlans) ? rawPlans : [],
+    customers: Array.isArray(rawCustomers) ? rawCustomers : [],
+    accounts: Array.isArray(rawAccounts) ? rawAccounts : [],
+    jobTitles: Array.isArray(jobTitles) ? jobTitles : DEFAULT_JOBS,
+    workplaces: Array.isArray(workplaces) ? workplaces : DEFAULT_WORKS,
+    saveJobTitles,
+    saveWorkplaces,
+    getAccountStatus: cachedGetAccountStatus,
+    getPlanCost,
+    getAccountRevenue,
+    savePlan,
+    archivePlan,
+    deletePlan,
+    saveAccount,
+    renewAccountWithHistory,
+    deleteAccount,
+    saveCustomer,
+    deleteCustomer,
+    savePlatform,
+    deletePlatform,
+    togglePlatformVisibility,
+    cleanupDuplicatePlatforms,
+    mergeLegacyPlans,
+    importFullBackup
+  }), [
+    currentUser, authLoading, authError, login, logout, isLoading, firestoreError,
+    rawPlatforms, rawPlans, rawCustomers, rawAccounts, jobTitles, workplaces,
+    saveJobTitles, saveWorkplaces, cachedGetAccountStatus, savePlan, archivePlan,
+    deletePlan, saveAccount, renewAccountWithHistory, deleteAccount, saveCustomer,
+    deleteCustomer, savePlatform, deletePlatform, togglePlatformVisibility,
+    cleanupDuplicatePlatforms, mergeLegacyPlans, importFullBackup
+  ]);
 
   return <DataContext.Provider value={value}>{children}</DataContext.Provider>;
 };

@@ -108,8 +108,8 @@ export const DonutChart = ({ data = [], totalRevenue = 0 }) => {
       </div>
 
       {/* Micro Legend */}
-      <div className="w-full mt-3.5 space-y-1.5">
-        {data.slice(0, 5).map((item, idx) => {
+      <div className="w-full mt-3.5 space-y-1.5 max-h-48 overflow-y-auto pr-0.5">
+        {data.map((item, idx) => {
           const pct = Math.round(((item.revenue || 0) / totalRevenue) * 100);
           const isHovered = hoveredIndex === idx;
 

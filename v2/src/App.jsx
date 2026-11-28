@@ -11,12 +11,19 @@ import { PlanMembersModal } from './components/PlanMembersModal';
 import { QuickCreateModal } from './components/QuickCreateModal';
 import { Loader2, AlertCircle, Plus, Search, Settings } from 'lucide-react';
 
-const DashboardView = lazy(() => import('./components/DashboardView').then(m => ({ default: m.DashboardView })));
-const ServicesView = lazy(() => import('./components/ServicesView').then(m => ({ default: m.ServicesView })));
-const SubscriptionsView = lazy(() => import('./components/SubscriptionsView').then(m => ({ default: m.SubscriptionsView })));
-const CustomersView = lazy(() => import('./components/CustomersView').then(m => ({ default: m.CustomersView })));
-const DataManagerView = lazy(() => import('./components/DataManagerView').then(m => ({ default: m.DataManagerView })));
-const SettingsView = lazy(() => import('./components/SettingsView').then(m => ({ default: m.SettingsView })));
+const loadDashboardView = () => import('./components/DashboardView');
+const loadServicesView = () => import('./components/ServicesView');
+const loadSubscriptionsView = () => import('./components/SubscriptionsView');
+const loadCustomersView = () => import('./components/CustomersView');
+const loadDataManagerView = () => import('./components/DataManagerView');
+const loadSettingsView = () => import('./components/SettingsView');
+
+const DashboardView = lazy(() => loadDashboardView().then(m => ({ default: m.DashboardView })));
+const ServicesView = lazy(() => loadServicesView().then(m => ({ default: m.ServicesView })));
+const SubscriptionsView = lazy(() => loadSubscriptionsView().then(m => ({ default: m.SubscriptionsView })));
+const CustomersView = lazy(() => loadCustomersView().then(m => ({ default: m.CustomersView })));
+const DataManagerView = lazy(() => loadDataManagerView().then(m => ({ default: m.DataManagerView })));
+const SettingsView = lazy(() => loadSettingsView().then(m => ({ default: m.SettingsView })));
 
 function MainApp() {
   const { currentUser, authLoading, firestoreError, plans = [], accounts = [], customers = [] } = useData();
@@ -41,6 +48,23 @@ function MainApp() {
       plan
     });
   };
+
+  // Background prefetch of all lazy views so tab switching is instant (zero spinner flash)
+  useEffect(() => {
+    const prefetchAll = () => {
+      loadServicesView();
+      loadSubscriptionsView();
+      loadCustomersView();
+      loadDataManagerView();
+      loadSettingsView();
+    };
+    if (typeof window !== 'undefined' && 'requestIdleCallback' in window) {
+      const id = window.requestIdleCallback(prefetchAll, { timeout: 1500 });
+      return () => window.cancelIdleCallback(id);
+    }
+    const timer = setTimeout(prefetchAll, 800);
+    return () => clearTimeout(timer);
+  }, []);
 
   // Handle native PWA shortcuts (?action=new-sub, ?tab=customers, etc.)
   useEffect(() => {

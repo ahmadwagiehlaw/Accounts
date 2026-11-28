@@ -1,38 +1,66 @@
-import React, { useState, useMemo } from 'react';
-import { 
-  X, 
-  AlertCircle, 
-  AlertTriangle, 
-  Search, 
-  Phone, 
-  Calendar, 
+import React, { useState, useMemo, useEffect } from 'react';
+import {
+  X,
+  AlertCircle,
+  AlertTriangle,
+  Search,
+  Calendar,
   Edit3,
   Trash2,
   MessageCircle,
   Plus,
   Check,
-  Layers
+  Layers,
+  ArrowLeftRight,
+  ArrowUpDown,
+  CheckCircle2
 } from 'lucide-react';
 import { useData } from '../context/DataContext';
 import { SearchableSelect } from './SearchableSelect';
-import { DURATION_PRESETS, getPlanSeatPrice, getPlanExpiryInfo } from '../services/financials';
+import { InfoTip } from './InfoTip';
+import {
+  DURATION_PRESETS,
+  getPlanSeatPrice,
+  resolvePlatformInfo,
+  calculatePlanCostDetails,
+  calculateDynamicPlanCoverage,
+  formatDateISO
+} from '../services/financials';
 
 export const PlanMembersModal = ({ isOpen, onClose, plan, onViewCustomer }) => {
-  const { 
-    customers = [], 
-    accounts = [], 
-    getAccountStatus, 
+  const {
+    customers = [],
+    accounts = [],
+    plans = [],
+    platforms = [],
+    getAccountStatus,
     getAccountRevenue,
-    saveAccount, 
-    deleteAccount 
+    saveAccount,
+    savePlan,
+    deleteAccount
   } = useData();
 
-  const [filter, setFilter] = useState('all'); // 'all' | 'active' | 'expired'
+  const [currentPlanId, setCurrentPlanId] = useState('');
+  const [filter, setFilter] = useState('all'); // 'all' | 'active' | 'unpaid' | 'expired'
+  const [sortOrder, setSortOrder] = useState('oldest'); // 'oldest' | 'newest'
   const [search, setSearch] = useState('');
   const [editingAcc, setEditingAcc] = useState(null);
+  const [splittingAccId, setSplittingAccId] = useState(null);
+  const [splitTargetPlanId, setSplitTargetPlanId] = useState('');
+  const [splitSeatsCount, setSplitSeatsCount] = useState(1);
   const [isSaving, setIsSaving] = useState(false);
+  const [toastMsg, setToastMsg] = useState('');
 
-  // Fast searchable customer options
+  useEffect(() => {
+    if (isOpen && plan?.id) {
+      setCurrentPlanId(plan.id);
+      setSplittingAccId(null);
+      setEditingAcc(null);
+      setFilter('all');
+    }
+  }, [isOpen, plan?.id]);
+
+  // Keep ALL hooks strictly above early return
   const customerOptions = useMemo(() => {
     return customers.map(c => ({
       value: c.id,
@@ -43,68 +71,255 @@ export const PlanMembersModal = ({ isOpen, onClose, plan, onViewCustomer }) => {
     }));
   }, [customers]);
 
-  const planExpiry = useMemo(() => {
-    return plan ? getPlanExpiryInfo(plan) : null;
-  }, [plan]);
+  const livePlan = useMemo(() => {
+    if (!currentPlanId && !plan) return null;
+    return plans.find(p => p.id === (currentPlanId || plan?.id)) || plan || null;
+  }, [plans, currentPlanId, plan]);
 
-  if (!isOpen || !plan) return null;
+  const { siblingPlans, otherPlatformPlans } = useMemo(() => {
+    if (!livePlan) return { siblingPlans: [], otherPlatformPlans: [] };
+    const currentPlatName = resolvePlatformInfo(livePlan, platforms).name;
+    const activePlans = plans.filter(p => !p.isArchived && p.status !== 'archived');
 
-  // Always get live accounts attached to this plan from the global state
-  const attachedAccounts = accounts.filter(a => a.servicePlanId === plan.id);
+    const siblings = [];
+    const others = [];
+
+    activePlans.forEach(p => {
+      const platName = resolvePlatformInfo(p, platforms).name;
+      const attached = accounts.filter(a => a.servicePlanId === p.id);
+      const usedSeats = attached
+        .filter(a => getAccountStatus(a).status !== 'expired')
+        .reduce((sum, a) => sum + (parseInt(a.seatsCount) || 1), 0);
+      const maxCap = parseInt(p.maxMembers || 5);
+      const earliestDate = attached.map(a => a.startDate).filter(Boolean).sort()[0] || null;
+
+      const item = {
+        plan: p,
+        platName,
+        usedSeats,
+        maxCap,
+        freeSeats: Math.max(0, maxCap - usedSeats),
+        earliestDate
+      };
+
+      if (platName === currentPlatName) {
+        siblings.push(item);
+      } else {
+        others.push(item);
+      }
+    });
+
+    return { siblingPlans: siblings, otherPlatformPlans: others };
+  }, [livePlan, plans, platforms, accounts, getAccountStatus]);
+
+  const attachedAccounts = useMemo(() => {
+    if (!livePlan) return [];
+    return accounts.filter(a => a.servicePlanId === livePlan.id);
+  }, [accounts, livePlan]);
+
+  const earliestSubscriberDate = useMemo(() => {
+    return attachedAccounts.map(a => a.startDate).filter(Boolean).sort()[0] || null;
+  }, [attachedAccounts]);
+
+  const planFinancialSummary = useMemo(() => {
+    if (!livePlan) return null;
+    const now = new Date();
+    const costDetails = calculatePlanCostDetails(livePlan, attachedAccounts, now);
+    const coverage = calculateDynamicPlanCoverage(livePlan, attachedAccounts, now);
+    return { costDetails, coverage };
+  }, [livePlan, attachedAccounts]);
+
+  // Safe early return AFTER all hooks
+  if (!isOpen || !livePlan) return null;
+
+  const targetAccounts = [
+    ...siblingPlans.filter(s => s.plan.id !== livePlan.id),
+    ...otherPlatformPlans
+  ];
+
+  const showQuickToast = (msg) => {
+    setToastMsg(msg);
+    setTimeout(() => setToastMsg(''), 2000);
+  };
 
   const enrichedAccounts = attachedAccounts.map(acc => {
     const cust = customers.find(c => c.id === acc.customerId);
     const statusObj = getAccountStatus ? getAccountStatus(acc) : { label: 'نشط', status: 'active', daysLeft: 30 };
     const priceVal = getAccountRevenue ? getAccountRevenue(acc) : parseFloat(acc.revenue ?? acc.price ?? 0);
+    const isPaid = acc.isPaid !== false;
+
+    let endDateStr = '';
+    if (acc.startDate) {
+      const d = new Date(acc.startDate);
+      if (!isNaN(d.getTime())) {
+        d.setDate(d.getDate() + parseInt(acc.durationDays || 30));
+        endDateStr = formatDateISO(d);
+      }
+    }
 
     return {
       ...acc,
+      isPaid,
+      endDateStr,
       customer: cust || { name: acc.customerName || 'مشترك', phone: '', email: '' },
       statusInfo: statusObj,
       revenueAmount: priceVal
     };
   });
 
-  const filtered = enrichedAccounts.filter(acc => {
-    if (filter === 'active' && acc.statusInfo.status === 'expired') return false;
-    if (filter === 'expired' && acc.statusInfo.status !== 'expired') return false;
-    if (search.trim()) {
-      const q = search.toLowerCase();
-      const matchName = acc.customer?.name?.toLowerCase().includes(q);
-      const matchPhone = acc.customer?.phone?.includes(q);
-      return matchName || matchPhone;
-    }
-    return true;
-  });
+  const filtered = enrichedAccounts
+    .filter(acc => {
+      if (filter === 'active' && acc.statusInfo.status === 'expired') return false;
+      if (filter === 'expired' && acc.statusInfo.status !== 'expired') return false;
+      if (filter === 'unpaid' && acc.isPaid) return false;
+      if (search.trim()) {
+        const q = search.toLowerCase();
+        const matchName = acc.customer?.name?.toLowerCase().includes(q);
+        const matchPhone = acc.customer?.phone?.includes(q);
+        return matchName || matchPhone;
+      }
+      return true;
+    })
+    .sort((a, b) => {
+      const da = a.startDate || '9999-99-99';
+      const db = b.startDate || '9999-99-99';
+      return sortOrder === 'oldest' ? da.localeCompare(db) : db.localeCompare(da);
+    });
 
-  const totalSeats = attachedAccounts.reduce((sum, a) => sum + (parseInt(a.seatsCount) || 1), 0);
-  const activeSeats = enrichedAccounts.filter(a => a.statusInfo.status !== 'expired').reduce((sum, a) => sum + (parseInt(a.seatsCount) || 1), 0);
-  const activeCount = enrichedAccounts.filter(a => a.statusInfo.status !== 'expired').length;
-  const expiredCount = enrichedAccounts.filter(a => a.statusInfo.status === 'expired').length;
+  // Comprehensive Seat & Payment Diagnostic Counters
+  const totalSeats = enrichedAccounts.reduce((sum, a) => sum + (parseInt(a.seatsCount) || 1), 0);
+  const activeSeats = enrichedAccounts
+    .filter(a => a.statusInfo.status !== 'expired')
+    .reduce((sum, a) => sum + (parseInt(a.seatsCount) || 1), 0);
+  const expiredSeats = Math.max(0, totalSeats - activeSeats);
+
+  const paidAccounts = enrichedAccounts.filter(a => a.isPaid);
+  const unpaidAccounts = enrichedAccounts.filter(a => !a.isPaid);
+  const unpaidSeats = unpaidAccounts.reduce((sum, a) => sum + (parseInt(a.seatsCount) || 1), 0);
+
+  const collectedTotal = paidAccounts.reduce((sum, a) => sum + a.revenueAmount, 0);
+  const unpaidTotal = unpaidAccounts.reduce((sum, a) => sum + a.revenueAmount, 0);
+
+  const maxCapacity = parseInt(livePlan.maxMembers || 5);
+  const isOverbooked = activeSeats > maxCapacity;
+
+  const costDetails = planFinancialSummary?.costDetails;
+  const coverage = planFinancialSummary?.coverage;
+  const paidToProvider = costDetails?.totalCostPaid || 0;
+  const netCashNow = collectedTotal - paidToProvider;
+  const cycleShort = costDetails?.cycleType === 'yearly' ? 'سنة' : 'شهر';
+
   const zeroRevenueAccounts = enrichedAccounts.filter(a => (parseFloat(a.revenueAmount) || 0) === 0);
-  const defaultSeatPrice = getPlanSeatPrice(plan, (plan.renewalDays >= 360 || plan.billingCycle === 'yearly') ? 'yearly' : 'monthly');
+  const defaultSeatPrice = getPlanSeatPrice(livePlan, parseFloat(livePlan.priceYearly || 0) > 0 ? 'yearly' : 'monthly');
+
+  // 1-Click Fix Capacity if plan had old maxMembers (e.g., Office 365 had maxMembers=4 while 5 seats are valid!)
+  const handleQuickUpdateCapacity = async (newMax) => {
+    setIsSaving(true);
+    try {
+      await savePlan({
+        ...livePlan,
+        maxMembers: newMax,
+        updatedAt: new Date().toISOString()
+      });
+      showQuickToast(`تم ضبط سعة الأكونت إلى ${newMax} مقاعد ✓`);
+    } catch (err) {
+      alert('حدث خطأ: ' + err.message);
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  // 1-Click Toggle Paid / Unpaid directly on subscriber row
+  const handleTogglePaid = async (acc) => {
+    setIsSaving(true);
+    try {
+      const { customer, statusInfo, revenueAmount, endDateStr, ...cleanAcc } = acc;
+      const nextPaid = !acc.isPaid;
+      await saveAccount({
+        ...cleanAcc,
+        isPaid: nextPaid,
+        updatedAt: new Date().toISOString()
+      });
+      showQuickToast(nextPaid ? 'تم تسجيل السداد ✓' : 'تم التحويل لغير مسدد');
+    } catch (err) {
+      alert('خطأ: ' + err.message);
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const executeTransfer = async (acc, destPlanId, moveSeats = null) => {
+    if (!destPlanId || destPlanId === livePlan.id) return;
+    const totalAccSeats = Math.max(1, parseInt(acc.seatsCount) || 1);
+    const count = moveSeats ? Math.min(totalAccSeats, Math.max(1, parseInt(moveSeats))) : totalAccSeats;
+    const totalPrice = parseFloat(acc.revenueAmount ?? acc.price ?? acc.revenue ?? 0);
+    const destPlan = plans.find(p => p.id === destPlanId);
+
+    setIsSaving(true);
+    try {
+      const { customer, statusInfo, revenueAmount, endDateStr, ...cleanAcc } = acc;
+
+      if (count === totalAccSeats) {
+        await saveAccount({
+          ...cleanAcc,
+          servicePlanId: destPlanId,
+          updatedAt: new Date().toISOString()
+        });
+      } else {
+        const remainingSeats = totalAccSeats - count;
+        const unitPrice = totalPrice / totalAccSeats;
+        const movedRevenue = Math.round(unitPrice * count);
+        const remainingRevenue = Math.max(0, Math.round(totalPrice - movedRevenue));
+
+        await saveAccount({
+          ...cleanAcc,
+          seatsCount: remainingSeats,
+          price: remainingRevenue,
+          revenue: remainingRevenue,
+          updatedAt: new Date().toISOString()
+        });
+
+        await saveAccount({
+          customerId: cleanAcc.customerId,
+          customerName: cleanAcc.customerName || customer?.name || '',
+          servicePlanId: destPlanId,
+          startDate: cleanAcc.startDate,
+          durationDays: cleanAcc.durationDays,
+          durationPreset: cleanAcc.durationPreset,
+          seatsCount: count,
+          price: movedRevenue,
+          revenue: movedRevenue,
+          isPaid: cleanAcc.isPaid !== false,
+          notes: cleanAcc.notes || '',
+          createdAt: new Date().toISOString()
+        });
+      }
+
+      setSplittingAccId(null);
+      showQuickToast(`تم النقل إلى ${destPlan?.name || 'الأكونت'}`);
+    } catch (err) {
+      alert('خطأ أثناء النقل: ' + err.message);
+    } finally {
+      setIsSaving(false);
+    }
+  };
 
   const handleFixZeroRevenue = async () => {
-    if (!defaultSeatPrice || defaultSeatPrice <= 0) {
-      alert('يرجى تحديد سعر المقعد في إعدادات الخطة أولاً');
-      return;
-    }
-    if (confirm(`هل ترغب في تحديث قيمة اشتراك ${zeroRevenueAccounts.length} مشترك من 0 ج.م إلى سعر الخطة المقترح (${defaultSeatPrice.toLocaleString()} ج.م)؟`)) {
+    if (!defaultSeatPrice || defaultSeatPrice <= 0) return;
+    if (confirm(`تحديث ${zeroRevenueAccounts.length} مشترك إلى ${defaultSeatPrice.toLocaleString()} ج.م للمقعد؟`)) {
       setIsSaving(true);
       try {
         for (const acc of zeroRevenueAccounts) {
           const seats = parseInt(acc.seatsCount) || 1;
           const totalVal = defaultSeatPrice * seats;
+          const { customer, statusInfo, revenueAmount, endDateStr, ...cleanAcc } = acc;
           await saveAccount({
-            ...acc,
+            ...cleanAcc,
             revenue: totalVal,
             price: totalVal,
             updatedAt: new Date().toISOString()
           });
         }
-        alert('تم تحديث قيم الاشتراكات بنجاح!');
-      } catch (err) {
-        alert('حدث خطأ: ' + err.message);
       } finally {
         setIsSaving(false);
       }
@@ -117,14 +332,13 @@ export const PlanMembersModal = ({ isOpen, onClose, plan, onViewCustomer }) => {
     setIsSaving(true);
     try {
       const seats = parseInt(editingAcc.seatsCount) || 1;
-      const payload = {
+      await saveAccount({
         ...editingAcc,
         seatsCount: seats,
         revenue: parseFloat(editingAcc.revenue ?? editingAcc.price ?? 0),
         price: parseFloat(editingAcc.revenue ?? editingAcc.price ?? 0),
         durationDays: parseInt(editingAcc.durationDays || 365)
-      };
-      await saveAccount(payload);
+      });
       setEditingAcc(null);
     } catch (err) {
       alert('خطأ أثناء الحفظ: ' + err.message);
@@ -134,19 +348,18 @@ export const PlanMembersModal = ({ isOpen, onClose, plan, onViewCustomer }) => {
   };
 
   const handleDeleteAccount = async (acc) => {
-    if (confirm(`هل أنت متأكد من حذف اشتراك العميل "${acc.customer?.name}" من هذه الخطة؟`)) {
+    if (confirm(`حذف اشتراك "${acc.customer?.name}"؟`)) {
       await deleteAccount(acc.id);
     }
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/80 backdrop-blur-md select-none">
-      <div className="w-full max-w-3xl glass-panel-heavy rounded-3xl border border-white/10 shadow-2xl relative overflow-hidden flex flex-col max-h-[90vh]">
-        {/* Glow Accent */}
-        <div className="h-1 bg-gradient-to-r from-indigo-500 via-sky-500 to-emerald-500"></div>
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/90 select-none">
+      <div className="w-full max-w-3xl bg-[#0a0f1d] rounded-3xl border border-slate-700/80 shadow-2xl relative flex flex-col max-h-[92vh]">
+        <div className="h-1 rounded-t-3xl bg-gradient-to-r from-indigo-500 via-sky-500 to-emerald-500"></div>
 
-        {/* Modal Header */}
-        <div className="p-4 sm:p-6 border-b border-slate-800 flex items-center justify-between">
+        {/* Header */}
+        <div className="p-4 border-b border-slate-800 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <button
               onClick={onClose}
@@ -156,12 +369,12 @@ export const PlanMembersModal = ({ isOpen, onClose, plan, onViewCustomer }) => {
             </button>
             <button
               onClick={() => {
-                const initPreset = (plan.renewalDays >= 360 || plan.billingCycle === 'yearly') ? 'yearly' : 'monthly';
+                const initPreset = parseFloat(livePlan.priceYearly || 0) > 0 ? 'yearly' : 'monthly';
                 const defaultDays = initPreset === 'yearly' ? 365 : 30;
-                const unitPrice = getPlanSeatPrice(plan, initPreset);
+                const unitPrice = getPlanSeatPrice(livePlan, initPreset);
                 setEditingAcc({
                   customerId: customers[0]?.id || '',
-                  servicePlanId: plan.id,
+                  servicePlanId: livePlan.id,
                   startDate: new Date().toISOString().split('T')[0],
                   durationPreset: initPreset,
                   durationDays: defaultDays,
@@ -172,228 +385,383 @@ export const PlanMembersModal = ({ isOpen, onClose, plan, onViewCustomer }) => {
                   notes: ''
                 });
               }}
-              className="px-3 py-1.5 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white font-bold text-xs flex items-center gap-1 shadow-md cursor-pointer"
+              className="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs flex items-center gap-1 cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5" />
-              <span>إضافة مشترك</span>
+              <span>مشترك</span>
             </button>
+
+            {toastMsg && (
+              <span className="px-2.5 py-1 rounded-xl bg-emerald-500/20 border border-emerald-500/30 text-emerald-300 text-[11px] font-bold flex items-center gap-1">
+                <Check className="w-3 h-3" />
+                <span>{toastMsg}</span>
+              </span>
+            )}
           </div>
 
-          <div className="text-right">
-            <h2 className="text-base sm:text-lg font-black text-white flex items-center justify-end gap-2">
-              <span>مشتركو الخطة:</span>
-              <span className="text-indigo-400">{plan.name}</span>
-            </h2>
+          <div className="text-right min-w-0">
+            <div className="flex items-center justify-end gap-2">
+              <InfoTip
+                position="bottom"
+                text="السعة تُقرأ بالعربية (المقاعد النشطة من السعة القصوى). يمكنك الضغط على شارة «مسدد / غير مسدد» أمام أي مشترك لتعديل حالة التحصيل مباشرة."
+              />
+              <h2 className="text-sm sm:text-base font-black text-white truncate">
+                {livePlan.name}
+              </h2>
+              <span className={`text-[11px] px-2.5 py-0.5 rounded-full font-bold border ${
+                isOverbooked
+                  ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+                  : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+              }`}>
+                {activeSeats} من {maxCapacity} مقاعد
+              </span>
+            </div>
             <div className="flex items-center justify-end gap-2 text-[11px] text-slate-400 font-mono mt-0.5">
-              <span dir="ltr">{plan.email || 'بدون إيميل ماستر'}</span>
-              {planExpiry.hasDates && (
-                <span className={`px-2 py-0.5 rounded-full text-[10px] font-sans font-bold flex items-center gap-1 ${
-                  planExpiry.status === 'expired'
-                    ? 'bg-rose-500/15 text-rose-300 border border-rose-500/30'
-                    : planExpiry.status === 'warning'
-                    ? 'bg-amber-500/15 text-amber-300 border border-amber-500/30'
-                    : 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
-                }`}>
-                  <span className={`w-1.5 h-1.5 rounded-full ${
-                    planExpiry.status === 'expired' ? 'bg-rose-400' : planExpiry.status === 'warning' ? 'bg-amber-400' : 'bg-emerald-400'
-                  }`}></span>
-                  <span>انتهاء الخطة: {planExpiry.expiryDate}</span>
+              <span className="truncate text-indigo-300" dir="ltr">{livePlan.email || 'بدون إيميل مرجعي'}</span>
+              {earliestSubscriberDate && (
+                <span className="text-[10px] text-slate-400 font-sans">
+                  • البداية: <b className="text-emerald-400">{earliestSubscriberDate}</b>
                 </span>
               )}
             </div>
           </div>
         </div>
 
-        {/* Sub-header: Stats & Filters */}
-        <div className="p-4 sm:p-6 pb-2 space-y-3">
-          <div className="grid grid-cols-3 gap-2 sm:gap-3">
-            <div className="p-2.5 sm:p-3 rounded-2xl bg-slate-900 border border-slate-800 text-center">
-              <span className="text-[10px] text-slate-400 font-bold block">المقاعد المشغولة</span>
-              <span className="text-base sm:text-lg font-black text-white font-sans">
-                {totalSeats} <span className="text-xs text-slate-400 font-normal">/ {plan.maxMembers || 4}</span>
-              </span>
+        {/* Sibling Accounts Quick-Switch Bar */}
+        {siblingPlans.length > 1 && (
+          <div className="px-4 py-2 bg-slate-900/70 border-b border-slate-800/80 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+            <span className="text-[10px] text-slate-400 font-bold shrink-0 ml-1">الأكونتات:</span>
+            {siblingPlans.map(({ plan: sp, usedSeats, maxCap, earliestDate }) => {
+              const isCurrent = sp.id === livePlan.id;
+              const over = usedSeats > maxCap;
+              return (
+                <button
+                  key={sp.id}
+                  type="button"
+                  onClick={() => setCurrentPlanId(sp.id)}
+                  title={`${sp.email || ''}${earliestDate ? ` • البداية: ${earliestDate}` : ' • فارغ'}`}
+                  className={`px-2.5 py-1 rounded-xl text-[11px] font-bold flex items-center gap-1.5 shrink-0 transition-all cursor-pointer border ${
+                    isCurrent
+                      ? 'bg-indigo-600 text-white border-indigo-500 shadow-sm'
+                      : 'bg-slate-950/90 text-slate-300 border-slate-800 hover:border-slate-700'
+                  }`}
+                >
+                  <span>{sp.name}</span>
+                  <span className={`text-[10px] px-1.5 py-0.2 rounded-md font-bold ${
+                    over
+                      ? 'bg-amber-500/30 text-amber-200'
+                      : usedSeats >= maxCap
+                      ? 'bg-slate-800 text-slate-300'
+                      : 'bg-emerald-500/20 text-emerald-300'
+                  }`}>
+                    {usedSeats} من {maxCap}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        {/* Clear Diagnostic Strip: Reveals Capacity Issue, Collection Status, Provider Cost & Net Profit */}
+        <div className="px-4 py-2.5 bg-slate-950/60 border-b border-slate-800/80 space-y-2">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+            {/* 1. Collection Breakdown */}
+            <div className="p-2 rounded-xl bg-slate-900/80 border border-slate-800/90">
+              <div className="flex items-center justify-between text-[10px] text-slate-400 mb-0.5">
+                <span>المحصّل الفعلي</span>
+                {unpaidCountBadge(unpaidAccounts.length)}
+              </div>
+              <div className="font-sans font-black text-emerald-400 text-sm">
+                {collectedTotal.toLocaleString()} <span className="text-[10px] font-cairo text-slate-400">ج.م</span>
+              </div>
+              {unpaidTotal > 0 && (
+                <div className="text-[10px] text-rose-400 font-sans font-bold">
+                  متأخرات: {unpaidTotal.toLocaleString()} ج.م
+                </div>
+              )}
             </div>
-            <div className="p-2.5 sm:p-3 rounded-2xl bg-emerald-500/10 border border-emerald-500/20 text-center">
-              <span className="text-[10px] text-emerald-300 font-bold block">مقاعد نشطة</span>
-              <span className="text-base sm:text-lg font-black text-emerald-400 font-sans">{activeSeats}</span>
+
+            {/* 2. Provider Cost Breakdown */}
+            <div className="p-2 rounded-xl bg-slate-900/80 border border-slate-800/90">
+              <div className="text-[10px] text-slate-400 mb-0.5">المدفوع للمنصة</div>
+              <div className="font-sans font-black text-amber-300 text-sm">
+                {paidToProvider.toLocaleString()} <span className="text-[10px] font-cairo text-slate-400">ج.م</span>
+              </div>
+              <div className="text-[10px] text-slate-400 font-sans">
+                {attachedAccounts.length === 0
+                  ? 'لم يبدأ الصرف'
+                  : `${costDetails?.cyclesElapsed || 0} ${cycleShort} × ${(costDetails?.costPerCycle || 0).toLocaleString()}`}
+              </div>
             </div>
-            <div className="p-2.5 sm:p-3 rounded-2xl bg-slate-900/60 border border-slate-800 text-center">
-              <span className="text-[10px] text-slate-400 font-bold block">عدد العملاء</span>
-              <span className="text-base sm:text-lg font-black text-indigo-300 font-sans">{attachedAccounts.length}</span>
+
+            {/* 3. Net Profit (Cash + End-of-Term) */}
+            <div className="p-2 rounded-xl bg-slate-900/80 border border-slate-800/90">
+              <div className="text-[10px] text-slate-400 mb-0.5">صافي الربح</div>
+              <div className={`font-sans font-black text-sm ${netCashNow >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                {netCashNow >= 0 ? `+${netCashNow.toLocaleString()}` : netCashNow.toLocaleString()} <span className="text-[10px] font-cairo text-slate-400">ج.م</span>
+              </div>
+              {costDetails?.cycleType === 'monthly' && (coverage?.dynamicCommitmentCost || 0) > paidToProvider && (
+                <div className="text-[10px] text-indigo-300 font-sans">
+                  نهاية العقود: {(collectedTotal - coverage.dynamicCommitmentCost) >= 0 ? '+' : ''}{(collectedTotal - coverage.dynamicCommitmentCost).toLocaleString()}
+                </div>
+              )}
+            </div>
+
+            {/* 4. Capacity Status */}
+            <div className={`p-2 rounded-xl border ${
+              isOverbooked ? 'bg-amber-500/10 border-amber-500/30' : 'bg-slate-900/80 border-slate-800/90'
+            }`}>
+              <div className="text-[10px] text-slate-400 mb-0.5">سعة المقاعد</div>
+              <div className={`font-bold text-sm ${isOverbooked ? 'text-amber-300' : 'text-white'}`}>
+                {activeSeats} مشترك من {maxCapacity}
+              </div>
+              <div className="text-[10px] text-slate-400">
+                {isOverbooked
+                  ? `السعة مضبوطة على ${maxCapacity} فقط`
+                  : `${Math.max(0, maxCapacity - activeSeats)} مقاعد متاحة`}
+              </div>
             </div>
           </div>
 
-          {/* Segmented Filter & Search */}
-          <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2">
-            <div className="flex items-center p-0.5 bg-slate-900 rounded-xl border border-slate-800 text-xs font-bold">
+          {/* Explicit Actionable Explanation when activeSeats > maxCapacity (Solves the 5/4 confusion instantly!) */}
+          {isOverbooked && (
+            <div className="px-3 py-2 rounded-xl bg-amber-500/15 border border-amber-500/30 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="flex items-center gap-2 text-amber-200">
+                <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
+                <span>
+                  سبب التنبيه: يوجد <b>{activeSeats} مقاعد نشطة</b> بينما الحد الأقصى المسجل للأكونت هو <b>{maxCapacity} مقاعد</b> (جميعهم مسددون وليس عجز دفع).
+                </span>
+              </div>
+              <button
+                type="button"
+                disabled={isSaving}
+                onClick={() => handleQuickUpdateCapacity(activeSeats)}
+                className="px-3 py-1 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-[11px] cursor-pointer shrink-0 transition-colors"
+              >
+                ضبط سعة الأكونت إلى {activeSeats} مقاعد ✓
+              </button>
+            </div>
+          )}
+        </div>
+
+        {/* Filter, Sort & Search Toolbar */}
+        <div className="px-4 py-2.5 border-b border-slate-800/60 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <div className="flex items-center p-0.5 bg-slate-900 rounded-xl border border-slate-800 text-[11px] font-bold">
               <button
                 onClick={() => setFilter('all')}
-                className={`px-3 py-1.5 rounded-lg transition-all cursor-pointer ${
-                  filter === 'all' ? 'bg-indigo-600 text-white shadow-sm' : 'text-slate-400 hover:text-white'
+                className={`px-2.5 py-1 rounded-lg transition-all cursor-pointer ${
+                  filter === 'all' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-white'
                 }`}
               >
-                الكل ({attachedAccounts.length})
+                {totalSeats !== attachedAccounts.length
+                  ? `الكل: ${totalSeats} مقاعد (${attachedAccounts.length})`
+                  : `الكل (${totalSeats} مقاعد)`}
               </button>
               <button
                 onClick={() => setFilter('active')}
-                className={`px-3 py-1.5 rounded-lg transition-all cursor-pointer ${
-                  filter === 'active' ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-400 hover:text-white'
+                className={`px-2.5 py-1 rounded-lg transition-all cursor-pointer ${
+                  filter === 'active' ? 'bg-emerald-600 text-white' : 'text-slate-400 hover:text-white'
                 }`}
               >
-                النشطون ({activeCount})
+                نشط ({activeSeats})
               </button>
-              <button
-                onClick={() => setFilter('expired')}
-                className={`px-3 py-1.5 rounded-lg transition-all cursor-pointer ${
-                  filter === 'expired' ? 'bg-rose-600 text-white shadow-sm' : 'text-slate-400 hover:text-white'
-                }`}
-              >
-                المنتهون ({expiredCount})
-              </button>
+              {unpaidSeats > 0 && (
+                <button
+                  onClick={() => setFilter('unpaid')}
+                  className={`px-2.5 py-1 rounded-lg transition-all cursor-pointer ${
+                    filter === 'unpaid' ? 'bg-amber-600 text-white' : 'text-amber-300 hover:text-white'
+                  }`}
+                >
+                  غير مسدد ({unpaidSeats})
+                </button>
+              )}
+              {expiredSeats > 0 && (
+                <button
+                  onClick={() => setFilter('expired')}
+                  className={`px-2.5 py-1 rounded-lg transition-all cursor-pointer ${
+                    filter === 'expired' ? 'bg-rose-600 text-white' : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  منتهي ({expiredSeats})
+                </button>
+              )}
             </div>
 
-            <div className="relative">
-              <Search className="w-3.5 h-3.5 text-slate-500 absolute right-3 top-2.5" />
-              <input
-                type="text"
-                placeholder="بحث بالاسم أو الهاتف..."
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                className="w-full sm:w-56 bg-slate-900 border border-slate-800 rounded-xl pr-8 pl-3 py-1.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500"
-              />
-            </div>
+            <button
+              type="button"
+              onClick={() => setSortOrder(prev => prev === 'oldest' ? 'newest' : 'oldest')}
+              className="px-2.5 py-1.5 rounded-xl bg-slate-900 border border-slate-800 hover:border-slate-700 text-[11px] font-bold text-slate-300 flex items-center gap-1 cursor-pointer"
+            >
+              <ArrowUpDown className="w-3 h-3 text-indigo-400" />
+              <span>{sortOrder === 'oldest' ? 'الأقدم تاريخاً' : 'الأحدث تاريخاً'}</span>
+            </button>
+          </div>
+
+          <div className="relative flex-1 sm:flex-none">
+            <Search className="w-3.5 h-3.5 text-slate-500 absolute right-3 top-2" />
+            <input
+              type="text"
+              placeholder="بحث..."
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              className="w-full sm:w-44 bg-slate-900 border border-slate-800 rounded-xl pr-8 pl-3 py-1 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500"
+            />
           </div>
         </div>
 
-        {/* Members List */}
-        <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-2.5">
-          {zeroRevenueAccounts.length > 0 && (
-            <div className="p-3 rounded-2xl bg-amber-500/10 border border-amber-500/20 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 text-xs">
-              <div className="flex items-center gap-2 text-amber-300">
-                <AlertCircle className="w-4 h-4 shrink-0" />
-                <span>يوجد {zeroRevenueAccounts.length} مشترك بقيمة 0 ج.م (بيانات قديمة مستوردة)</span>
-              </div>
-              {defaultSeatPrice > 0 && (
-                <button
-                  type="button"
-                  onClick={handleFixZeroRevenue}
-                  disabled={isSaving}
-                  className="px-3 py-1 bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-500/30 rounded-xl text-[11px] font-black cursor-pointer transition-all shrink-0"
-                >
-                  {isSaving ? 'جارِ التحديث...' : `تطبيق سعر الخطة (${defaultSeatPrice.toLocaleString()} ج.م) للكل`}
-                </button>
-              )}
+        {/* Subscribers List */}
+        <div className="flex-1 overflow-y-auto p-4 space-y-2">
+          {zeroRevenueAccounts.length > 0 && defaultSeatPrice > 0 && (
+            <div className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/20 flex items-center justify-between gap-2 text-xs">
+              <span className="text-amber-300 flex items-center gap-1.5">
+                <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                <span>{zeroRevenueAccounts.length} مشترك بقيمة 0 ج.م</span>
+              </span>
+              <button
+                type="button"
+                onClick={handleFixZeroRevenue}
+                disabled={isSaving}
+                className="px-2.5 py-1 bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 rounded-lg text-[11px] font-bold cursor-pointer"
+              >
+                تطبيق {defaultSeatPrice.toLocaleString()} ج.م
+              </button>
             </div>
           )}
 
           {filtered.length === 0 ? (
-            <div className="text-center py-12 text-slate-500 text-xs font-bold">
+            <div className="text-center py-10 text-slate-500 text-xs font-bold">
               لا يوجد مشتركون مطابقون
             </div>
           ) : (
-            filtered.map((acc) => {
+            filtered.map((acc, idx) => {
               const isExpired = acc.statusInfo.status === 'expired';
-              const isWarning = acc.statusInfo.status === 'warning';
+              const seats = Math.max(1, parseInt(acc.seatsCount) || 1);
+              const isOldest = sortOrder === 'oldest' && idx === 0 && acc.startDate === earliestSubscriberDate;
+              const isSplitting = splittingAccId === acc.id;
 
               return (
                 <div
                   key={acc.id}
-                  className="p-3.5 rounded-2xl bg-slate-900/50 border border-slate-800/80 hover:border-slate-700 transition-all flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3"
+                  className={`p-3 rounded-2xl border transition-all space-y-2.5 ${
+                    !acc.isPaid
+                      ? 'bg-rose-950/15 border-rose-500/30'
+                      : 'bg-slate-900/60 border-slate-800/90 hover:border-slate-700'
+                  }`}
                 >
-                  {/* Left: Avatar & Customer info */}
-                  <div className="flex items-center gap-3">
-                    <div 
-                      onClick={() => {
-                        const targetCust = customers.find(c => c.id === acc.customerId) || (acc.customer?.name ? acc.customer : null);
-                        if (onViewCustomer && targetCust) {
-                          onClose();
-                          onViewCustomer(targetCust);
-                        }
-                      }}
-                      className={`w-9 h-9 rounded-xl bg-indigo-500/10 border border-indigo-500/20 text-indigo-400 flex items-center justify-center font-bold text-xs shrink-0 ${
-                        onViewCustomer ? 'cursor-pointer hover:bg-indigo-500/30 hover:scale-105 transition-all' : ''
-                      }`}
-                      title={onViewCustomer ? 'عرض كافة اشتراكات هذا العضو' : ''}
-                    >
-                      {acc.customer?.name ? acc.customer.name.slice(0, 1) : 'م'}
-                    </div>
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <h4 
-                          onClick={() => {
-                            const targetCust = customers.find(c => c.id === acc.customerId) || (acc.customer?.name ? acc.customer : null);
-                            if (onViewCustomer && targetCust) {
-                              onClose();
-                              onViewCustomer(targetCust);
-                            }
-                          }}
-                          className={`text-xs font-black text-white ${
-                            onViewCustomer ? 'cursor-pointer hover:text-indigo-300 hover:underline transition-colors' : ''
-                          }`}
-                          title={onViewCustomer ? 'عرض كافة اشتراكات هذا العضو' : ''}
-                        >
-                          {acc.customer?.name || 'مشترك غير معروف'}
-                        </h4>
-                        {(acc.seatsCount || 1) > 1 && (
-                          <span className="text-[10px] px-2 py-0.5 rounded-full font-black bg-gradient-to-r from-amber-500/20 to-orange-500/20 text-amber-300 border border-amber-500/30 font-sans flex items-center gap-1">
-                            <span>⭐ {acc.seatsCount} حسابات</span>
-                          </span>
-                        )}
+                  <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2.5">
+                    {/* Subscriber Identity, Dates & Explicit Payment Status */}
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <div
+                        onClick={() => {
+                          const targetCust = customers.find(c => c.id === acc.customerId) || (acc.customer?.name ? acc.customer : null);
+                          if (onViewCustomer && targetCust) {
+                            onClose();
+                            onViewCustomer(targetCust);
+                          }
+                        }}
+                        className="w-8 h-8 rounded-xl bg-indigo-500/10 border border-indigo-500/20 text-indigo-400 flex items-center justify-center font-bold text-xs shrink-0 cursor-pointer hover:bg-indigo-500/25"
+                      >
+                        {acc.customer?.name ? acc.customer.name.slice(0, 1) : 'م'}
                       </div>
-                      <div className="flex items-center gap-3 text-[11px] text-slate-400 mt-0.5 font-sans">
-                        {acc.customer?.phone && (
-                          <span className="flex items-center gap-1">
-                            <Phone className="w-3 h-3 text-slate-500" />
-                            <span dir="ltr">{acc.customer.phone}</span>
+
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <h4 className="text-xs font-black text-white truncate">
+                            {acc.customer?.name || 'مشترك'}
+                          </h4>
+                          <span className={`text-[10px] px-2 py-0.2 rounded-full font-black font-sans border ${
+                            seats > 1
+                              ? 'bg-amber-500/20 text-amber-300 border-amber-500/30'
+                              : 'bg-slate-800/90 text-slate-300 border-slate-700'
+                          }`}>
+                            {seats === 1 ? '1 مقعد' : `${seats} مقاعد`}
                           </span>
-                        )}
-                        <span className="flex items-center gap-1 text-slate-400">
-                          <Calendar className="w-3 h-3 text-slate-500" />
-                          <span>بدأ: {acc.startDate || '—'}</span>
-                        </span>
+
+                          {/* Explicit Clickable Payment Status Badge */}
+                          <button
+                            type="button"
+                            onClick={() => handleTogglePaid(acc)}
+                            title="اضغط لتبديل حالة السداد (مسدد / غير مسدد)"
+                            className={`text-[10px] px-2 py-0.2 rounded-full font-bold border cursor-pointer transition-colors ${
+                              acc.isPaid
+                                ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30 hover:bg-emerald-500/25'
+                                : 'bg-rose-500/20 text-rose-300 border-rose-500/40 hover:bg-rose-500/30'
+                            }`}
+                          >
+                            {acc.isPaid ? '✓ مسدد' : '⚠️ غير مسدد'}
+                          </button>
+
+                          {isOldest && (
+                            <span className="text-[9px] px-1.5 py-0.2 rounded bg-indigo-500/15 text-indigo-300 border border-indigo-500/25 font-bold">
+                              أقدم تاريخ
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="flex items-center gap-2 text-[11px] text-slate-400 mt-1 font-sans flex-wrap">
+                          <span className="flex items-center gap-1 text-slate-200 font-bold">
+                            <Calendar className="w-3 h-3 text-indigo-400" />
+                            <span>{acc.startDate || '—'}</span>
+                            {acc.endDateStr && <span className="text-slate-500 font-normal">← {acc.endDateStr}</span>}
+                          </span>
+                          <span>•</span>
+                          <span className={`font-bold ${acc.isPaid ? 'text-emerald-400' : 'text-rose-400'}`}>
+                            {acc.revenueAmount.toLocaleString()} ج.م
+                          </span>
+                          <span className={isExpired ? 'text-rose-400 font-bold' : 'text-slate-400'}>
+                            ({isExpired ? 'منتهي' : `متبقي ${acc.statusInfo.daysLeft}ي`})
+                          </span>
+                        </div>
                       </div>
                     </div>
-                  </div>
 
-                  {/* Right: Revenue amount, Status Badge, and Action Buttons */}
-                  <div className="flex items-center gap-3 self-end sm:self-center">
-                    <div className="text-left font-sans">
-                      <span className="text-xs font-black text-white font-sans">
-                        {acc.revenueAmount.toLocaleString()} ج.م
-                      </span>
-                      <span className="text-[10px] text-slate-400 block font-normal">
-                        المدة: {acc.durationDays || 30} يوم
-                        {(acc.seatsCount || 1) > 1 && (
-                          <span className="text-indigo-400 font-bold mr-1">
-                            ({Math.round(acc.revenueAmount / acc.seatsCount).toLocaleString()} ج.م/حساب)
-                          </span>
-                        )}
-                      </span>
-                    </div>
+                    {/* Transfer & Row Actions */}
+                    <div className="flex items-center gap-1.5 self-end sm:self-center">
+                      {targetAccounts.length > 0 && (
+                        seats === 1 ? (
+                          <select
+                            disabled={isSaving}
+                            value=""
+                            onChange={(e) => {
+                              if (e.target.value) executeTransfer(acc, e.target.value, 1);
+                            }}
+                            className="bg-indigo-600/20 hover:bg-indigo-600/30 border border-indigo-500/35 rounded-xl px-2.5 py-1 text-[11px] font-bold text-indigo-200 focus:outline-none cursor-pointer"
+                          >
+                            <option value="" className="bg-slate-900 text-slate-300">⇄ نقل إلى...</option>
+                            {targetAccounts.map(t => (
+                              <option key={t.plan.id} value={t.plan.id} className="bg-slate-900 text-white">
+                                {t.plan.name} ({t.usedSeats} من {t.maxCap})
+                              </option>
+                            ))}
+                          </select>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (isSplitting) {
+                                setSplittingAccId(null);
+                              } else {
+                                setSplittingAccId(acc.id);
+                                setSplitTargetPlanId(targetAccounts[0]?.plan?.id || '');
+                                setSplitSeatsCount(1);
+                              }
+                            }}
+                            className="px-2.5 py-1 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/35 text-amber-200 text-[11px] font-black flex items-center gap-1 cursor-pointer"
+                          >
+                            <ArrowLeftRight className="w-3 h-3" />
+                            <span>توزيع ({seats})</span>
+                          </button>
+                        )
+                      )}
 
-                    <span
-                      className={`text-[10px] px-2.5 py-1 rounded-full font-bold flex items-center gap-1 ${
-                        isExpired
-                          ? 'bg-rose-500/15 text-rose-300 border border-rose-500/30'
-                          : isWarning
-                          ? 'bg-amber-500/15 text-amber-300 border border-amber-500/30'
-                          : 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
-                      }`}
-                    >
-                      <span className={`w-1 h-1 rounded-full ${isExpired ? 'bg-rose-400' : isWarning ? 'bg-amber-400' : 'bg-emerald-400'}`}></span>
-                      <span>{acc.statusInfo.label}</span>
-                      {!isExpired && <span className="font-sans">({acc.statusInfo.daysLeft}ي)</span>}
-                    </span>
-
-                    {/* Action Buttons: Edit, WhatsApp, Delete */}
-                    <div className="flex items-center gap-1 pt-1 sm:pt-0">
                       {acc.customer?.phone && (
                         <a
                           href={`https://wa.me/${acc.customer.phone.replace(/[^0-9]/g, '')}`}
                           target="_blank"
                           rel="noreferrer"
                           className="p-1.5 rounded-lg text-emerald-400 hover:bg-emerald-500/10 transition-colors"
-                          title="واتساب"
+                          title={acc.customer.phone}
                         >
                           <MessageCircle className="w-3.5 h-3.5" />
                         </a>
@@ -401,36 +769,83 @@ export const PlanMembersModal = ({ isOpen, onClose, plan, onViewCustomer }) => {
 
                       <button
                         onClick={() => {
-                          let matchedPreset = 'custom';
                           const days = parseInt(acc.durationDays || 30);
-                          if (days === 365 || days === 360) matchedPreset = 'yearly';
-                          else if (days === 180) matchedPreset = 'semiAnnual';
-                          else if (days === 90) matchedPreset = 'quarterly';
-                          else if (days === 30) matchedPreset = 'monthly';
-
+                          const matchedPreset = (days === 365 || days === 360) ? 'yearly' : days === 180 ? 'semiAnnual' : days === 90 ? 'quarterly' : days === 30 ? 'monthly' : 'custom';
                           setEditingAcc({
                             ...acc,
-                            seatsCount: parseInt(acc.seatsCount) || 1,
+                            seatsCount: seats,
                             durationPreset: matchedPreset,
                             revenue: acc.revenueAmount,
                             price: acc.revenueAmount
                           });
                         }}
-                        className="p-1.5 rounded-lg text-slate-300 hover:text-white hover:bg-slate-800 transition-colors cursor-pointer"
-                        title="تعديل هذا الاشتراك"
+                        className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors cursor-pointer"
+                        title="تعديل"
                       >
                         <Edit3 className="w-3.5 h-3.5" />
                       </button>
 
                       <button
                         onClick={() => handleDeleteAccount(acc)}
-                        className="p-1.5 rounded-lg text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer"
-                        title="حذف المشترك"
+                        className="p-1.5 rounded-lg text-slate-500 hover:text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer"
+                        title="حذف"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
                     </div>
                   </div>
+
+                  {/* Inline Seat Distributor */}
+                  {isSplitting && (
+                    <div className="pt-2.5 border-t border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="text-[11px] text-slate-300 font-bold">نقل:</span>
+                        {Array.from({ length: seats }, (_, i) => i + 1).map(n => (
+                          <button
+                            key={n}
+                            type="button"
+                            onClick={() => setSplitSeatsCount(n)}
+                            className={`px-2 py-0.5 rounded-lg font-sans font-bold text-[11px] cursor-pointer ${
+                              splitSeatsCount === n ? 'bg-amber-500 text-slate-950' : 'bg-slate-800 text-slate-300'
+                            }`}
+                          >
+                            {n === seats ? `الكل (${n})` : `${n} مقعد`}
+                          </button>
+                        ))}
+
+                        <span className="text-[11px] text-slate-400 mx-1">إلى:</span>
+                        <select
+                          value={splitTargetPlanId}
+                          onChange={(e) => setSplitTargetPlanId(e.target.value)}
+                          className="bg-slate-950 border border-slate-700 rounded-xl px-2.5 py-1 text-[11px] text-white focus:outline-none"
+                        >
+                          {targetAccounts.map(t => (
+                            <option key={t.plan.id} value={t.plan.id}>
+                              {t.plan.name} ({t.usedSeats} من {t.maxCap})
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={isSaving || !splitTargetPlanId}
+                          onClick={() => executeTransfer(acc, splitTargetPlanId, splitSeatsCount)}
+                          className="px-3 py-1 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-[11px] font-black cursor-pointer"
+                        >
+                          تأكيد النقل
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setSplittingAccId(null)}
+                          className="px-2 py-1 rounded-xl bg-slate-800 text-slate-400 text-[11px] cursor-pointer"
+                        >
+                          إلغاء
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
               );
             })
@@ -438,13 +853,13 @@ export const PlanMembersModal = ({ isOpen, onClose, plan, onViewCustomer }) => {
         </div>
       </div>
 
-      {/* Edit / Add Member Modal */}
+      {/* Edit / Add Member Sub-Modal */}
       {editingAcc && (
-        <div className="fixed inset-0 z-60 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md select-none">
-          <div className="w-full max-w-md glass-panel-heavy rounded-3xl p-6 border border-white/10 space-y-4 shadow-2xl">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-800">
+        <div className="fixed inset-0 z-60 flex items-center justify-center p-4 bg-black/90 select-none">
+          <div className="w-full max-w-md bg-[#0a0f1d] rounded-3xl p-5 border border-slate-700/80 space-y-3.5 shadow-2xl">
+            <div className="flex items-center justify-between pb-2.5 border-b border-slate-800">
               <h3 className="text-sm font-black text-white">
-                {editingAcc.id ? 'تعديل بيانات اشتراك المشترك' : 'إضافة مشترك جديد للخطة'}
+                {editingAcc.id ? 'تعديل اشتراك' : 'إضافة مشترك'}
               </h3>
               <button
                 onClick={() => setEditingAcc(null)}
@@ -454,46 +869,39 @@ export const PlanMembersModal = ({ isOpen, onClose, plan, onViewCustomer }) => {
               </button>
             </div>
 
-            <form onSubmit={handleSaveAccount} className="space-y-3.5">
-              {/* Customer Selector */}
+            <form onSubmit={handleSaveAccount} className="space-y-3">
               <div>
                 <label className="block text-[11px] font-bold text-slate-300 mb-1">العميل *</label>
                 <SearchableSelect
                   options={customerOptions}
                   value={editingAcc.customerId}
                   onChange={(val) => setEditingAcc({ ...editingAcc, customerId: val })}
-                  placeholder="اختر أو ابحث عن العميل بالاسم أو الهاتف..."
-                  searchPlaceholder="ابحث بالاسم الأول، الثاني، أو الهاتف..."
-                  emptyMessage="لا يوجد عميل مطابق للبحث"
+                  placeholder="اختر العميل..."
+                  searchPlaceholder="الاسم أو الهاتف..."
+                  emptyMessage="غير موجود"
                   required
                 />
               </div>
 
-              {/* Multiple Seats Counter */}
-              <div className="p-2.5 rounded-2xl bg-slate-900/80 border border-slate-800">
-                <div className="flex items-center justify-between mb-1.5">
-                  <label className="text-[11px] font-black text-white flex items-center gap-1.5">
-                    <Layers className="w-3.5 h-3.5 text-indigo-400" />
-                    <span>عدد الحسابات / المقاعد لهذا المشترك</span>
-                  </label>
-                  <span className="text-[10px] text-amber-300 font-bold font-sans">
-                    {(editingAcc.seatsCount || 1) > 1 ? `⭐ ${editingAcc.seatsCount} حسابات` : 'حساب واحد'}
-                  </span>
-                </div>
-                <div className="flex items-center gap-2">
+              <div className="p-2.5 rounded-2xl bg-slate-900/80 border border-slate-800 flex items-center justify-between">
+                <span className="text-[11px] font-bold text-white flex items-center gap-1.5">
+                  <Layers className="w-3.5 h-3.5 text-indigo-400" />
+                  <span>المقاعد</span>
+                </span>
+                <div className="flex items-center gap-1.5">
                   <button
                     type="button"
                     onClick={() => {
                       const next = Math.max(1, (parseInt(editingAcc.seatsCount) || 1) - 1);
-                      const unitPrice = getPlanSeatPrice(plan, editingAcc.durationPreset || 'yearly');
+                      const unitPrice = getPlanSeatPrice(livePlan, editingAcc.durationPreset || 'yearly');
                       setEditingAcc(prev => ({
                         ...prev,
                         seatsCount: next,
-                        revenue: unitPrice * next,
-                        price: unitPrice * next
+                        revenue: unitPrice ? unitPrice * next : prev.revenue,
+                        price: unitPrice ? unitPrice * next : prev.price
                       }));
                     }}
-                    className="w-8 h-8 rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-bold flex items-center justify-center text-sm cursor-pointer"
+                    className="w-7 h-7 rounded-lg bg-slate-800 text-white font-bold cursor-pointer"
                   >
                     -
                   </button>
@@ -504,219 +912,125 @@ export const PlanMembersModal = ({ isOpen, onClose, plan, onViewCustomer }) => {
                     value={editingAcc.seatsCount || 1}
                     onChange={(e) => {
                       const next = Math.max(1, parseInt(e.target.value) || 1);
-                      const unitPrice = getPlanSeatPrice(plan, editingAcc.durationPreset || 'yearly');
+                      const unitPrice = getPlanSeatPrice(livePlan, editingAcc.durationPreset || 'yearly');
                       setEditingAcc(prev => ({
                         ...prev,
                         seatsCount: next,
-                        revenue: unitPrice * next,
-                        price: unitPrice * next
+                        revenue: unitPrice ? unitPrice * next : prev.revenue,
+                        price: unitPrice ? unitPrice * next : prev.price
                       }));
                     }}
-                    className="w-16 bg-slate-950 border border-slate-700 rounded-xl py-1 text-center text-xs font-bold text-white font-sans focus:outline-none focus:border-indigo-500"
+                    className="w-12 bg-slate-950 border border-slate-700 rounded-lg py-1 text-center text-xs font-bold text-white font-sans"
                   />
                   <button
                     type="button"
                     onClick={() => {
                       const next = (parseInt(editingAcc.seatsCount) || 1) + 1;
-                      const unitPrice = getPlanSeatPrice(plan, editingAcc.durationPreset || 'yearly');
+                      const unitPrice = getPlanSeatPrice(livePlan, editingAcc.durationPreset || 'yearly');
                       setEditingAcc(prev => ({
                         ...prev,
                         seatsCount: next,
-                        revenue: unitPrice * next,
-                        price: unitPrice * next
+                        revenue: unitPrice ? unitPrice * next : prev.revenue,
+                        price: unitPrice ? unitPrice * next : prev.price
                       }));
                     }}
-                    className="w-8 h-8 rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-bold flex items-center justify-center text-sm cursor-pointer"
+                    className="w-7 h-7 rounded-lg bg-slate-800 text-white font-bold cursor-pointer"
                   >
                     +
                   </button>
-                  <span className="text-[10px] text-slate-400 mr-2 flex-1 text-left">
-                    {(editingAcc.seatsCount || 1) > 1 ? `سيتم حجز ${editingAcc.seatsCount} مقاعد في الخطة` : 'يشغل مقعداً واحداً في الخطة'}
-                  </span>
                 </div>
               </div>
 
-              {/* Quick Duration Presets */}
-              <div>
-                <label className="block text-[11px] font-bold text-slate-300 mb-1.5">مدة الاشتراك السريعة</label>
-                <div className="grid grid-cols-4 gap-1.5 p-1 bg-slate-900/90 rounded-2xl border border-slate-800">
-                  {DURATION_PRESETS.filter(p => p.id !== 'custom').map(preset => {
-                    const isSelected = editingAcc.durationPreset === preset.id || (!editingAcc.durationPreset && parseInt(editingAcc.durationDays) === preset.days);
-                    return (
-                      <button
-                        key={preset.id}
-                        type="button"
-                        onClick={() => {
-                          const seats = parseInt(editingAcc.seatsCount) || 1;
-                          const unitPrice = getPlanSeatPrice(plan, preset.id);
-                          setEditingAcc(prev => ({
-                            ...prev,
-                            durationPreset: preset.id,
-                            durationDays: preset.days,
-                            revenue: unitPrice * seats,
-                            price: unitPrice * seats
-                          }));
-                        }}
-                        className={`py-1.5 px-1 rounded-xl text-[11px] font-black transition-all cursor-pointer text-center ${
-                          isSelected
-                            ? 'bg-gradient-to-r from-indigo-600 to-indigo-700 text-white shadow-sm'
-                            : 'text-slate-400 hover:text-white hover:bg-slate-800'
-                        }`}
-                      >
-                        {preset.label}
-                      </button>
-                    );
-                  })}
-                </div>
+              <div className="grid grid-cols-4 gap-1.5 p-1 bg-slate-900 rounded-xl border border-slate-800">
+                {DURATION_PRESETS.filter(p => p.id !== 'custom').map(preset => {
+                  const isSelected = editingAcc.durationPreset === preset.id || (!editingAcc.durationPreset && parseInt(editingAcc.durationDays) === preset.days);
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      onClick={() => {
+                        const seats = parseInt(editingAcc.seatsCount) || 1;
+                        const unitPrice = getPlanSeatPrice(livePlan, preset.id);
+                        setEditingAcc(prev => ({
+                          ...prev,
+                          durationPreset: preset.id,
+                          durationDays: preset.days,
+                          revenue: unitPrice ? unitPrice * seats : prev.revenue,
+                          price: unitPrice ? unitPrice * seats : prev.price
+                        }));
+                      }}
+                      className={`py-1.5 rounded-lg text-[11px] font-bold cursor-pointer ${
+                        isSelected ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      {preset.label}
+                    </button>
+                  );
+                })}
               </div>
 
-              {/* Start Date & Days */}
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-2 gap-2.5">
                 <div>
                   <label className="block text-[11px] font-bold text-slate-300 mb-1">تاريخ البدء</label>
                   <input
                     type="date"
                     value={editingAcc.startDate || ''}
                     onChange={(e) => setEditingAcc({ ...editingAcc, startDate: e.target.value })}
-                    className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-indigo-500 font-sans"
+                    className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-1.5 text-xs text-white font-sans"
                   />
                 </div>
-
                 <div>
-                  <div className="flex items-center justify-between mb-1">
-                    <label className="text-[11px] font-bold text-slate-300">المدة (بالأيام)</label>
-                    {editingAcc.startDate && editingAcc.durationDays && (
-                      <span className="text-[9px] text-emerald-400 font-bold font-sans">
-                        ينتهي: {(() => {
-                          const d = new Date(editingAcc.startDate);
-                          d.setDate(d.getDate() + parseInt(editingAcc.durationDays || 30));
-                          return !isNaN(d.getTime()) ? d.toISOString().split('T')[0] : '—';
-                        })()}
-                      </span>
-                    )}
-                  </div>
+                  <label className="block text-[11px] font-bold text-slate-300 mb-1">الأيام</label>
                   <input
                     type="number"
                     value={editingAcc.durationDays || 365}
-                    onChange={(e) => {
-                      const days = parseInt(e.target.value) || 0;
-                      setEditingAcc({ 
-                        ...editingAcc, 
-                        durationDays: days,
-                        durationPreset: 'custom'
-                      });
-                    }}
-                    className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-indigo-500 font-sans"
+                    onChange={(e) => setEditingAcc({ ...editingAcc, durationDays: parseInt(e.target.value) || 0, durationPreset: 'custom' })}
+                    className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-1.5 text-xs text-white font-sans"
                   />
                 </div>
               </div>
 
-              {/* Warning if subscriber contract exceeds plan expiration */}
-              {(() => {
-                if (!editingAcc.startDate || !planExpiry.hasDates || !planExpiry.expiryDate) return null;
-                const subStart = new Date(editingAcc.startDate);
-                if (isNaN(subStart.getTime())) return null;
-                const subEnd = new Date(subStart);
-                subEnd.setDate(subEnd.getDate() + parseInt(editingAcc.durationDays || 30));
-                const planEnd = new Date(planExpiry.expiryDate);
-
-                if (subEnd > planEnd) {
-                  const overDays = Math.ceil((subEnd.getTime() - planEnd.getTime()) / 86400000);
-                  const remainingDaysInPlan = Math.max(1, Math.ceil((planEnd.getTime() - subStart.getTime()) / 86400000));
-
-                  return (
-                    <div className="p-3 rounded-2xl bg-amber-500/15 border border-amber-500/30 text-amber-200 text-xs space-y-2">
-                      <div className="flex items-start gap-2">
-                        <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
-                        <div>
-                          <div className="font-bold font-cairo">تنبيه: عقد المشترك يتجاوز مدة الخطة لدى المزود!</div>
-                          <div className="text-[11px] text-slate-300 font-sans mt-0.5">
-                            ينتهي اشتراك المشترك في <span className="text-white font-bold">{subEnd.toISOString().split('T')[0]}</span>، بينما تنتهي خطتك لدى المزود في <span className="text-white font-bold">{planExpiry.expiryDate}</span> (تجاوز بـ {overDays} يوم).
-                          </div>
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setEditingAcc(prev => ({
-                            ...prev,
-                            durationDays: remainingDaysInPlan,
-                            durationPreset: 'custom'
-                          }));
-                        }}
-                        className="w-full py-1.5 px-3 rounded-xl bg-amber-600/30 hover:bg-amber-600/40 border border-amber-500/40 text-amber-100 font-bold text-[11px] flex items-center justify-center gap-1.5 transition-colors cursor-pointer font-cairo"
-                      >
-                        <Check className="w-3.5 h-3.5 text-amber-400" />
-                        <span>قص مدة المشترك لتنتهي بدقة مع نهاية الخطة ({remainingDaysInPlan} يوم)</span>
-                      </button>
-                    </div>
-                  );
-                }
-                return null;
-              })()}
-
-              {/* Amount & Collected */}
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-2 gap-2.5 items-center">
                 <div>
-                  <div className="flex items-center justify-between mb-1">
-                    <label className="text-[11px] font-bold text-slate-300">المبلغ المدفوع (ج.م) *</label>
-                    {(editingAcc.seatsCount || 1) > 1 && (
-                      <span className="text-[9px] text-indigo-400 font-bold font-sans">
-                        {Math.round((editingAcc.revenue ?? editingAcc.price ?? 0) / editingAcc.seatsCount)} ج.م/حساب
-                      </span>
-                    )}
-                  </div>
+                  <label className="block text-[11px] font-bold text-slate-300 mb-1">المدفوع (ج.م)</label>
                   <input
                     type="number"
                     step="any"
                     value={editingAcc.revenue ?? editingAcc.price ?? ''}
-                    onChange={(e) => setEditingAcc({ 
-                      ...editingAcc, 
+                    onChange={(e) => setEditingAcc({
+                      ...editingAcc,
                       revenue: parseFloat(e.target.value || 0),
                       price: parseFloat(e.target.value || 0)
                     })}
-                    className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-indigo-500 font-sans"
+                    className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-1.5 text-xs text-white font-sans font-bold"
                   />
                 </div>
 
-                <div className="flex items-center pt-5">
-                  <label className="inline-flex items-center gap-2 cursor-pointer text-xs font-bold text-slate-300">
-                    <input
-                      type="checkbox"
-                      checked={editingAcc.isPaid !== false}
-                      onChange={(e) => setEditingAcc({ ...editingAcc, isPaid: e.target.checked })}
-                      className="rounded bg-slate-900 border-slate-700 text-indigo-600 focus:ring-0"
-                    />
-                    <span>تم التحصيل</span>
-                  </label>
-                </div>
+                <label className="inline-flex items-center gap-2 cursor-pointer text-xs font-bold text-slate-300 pt-4">
+                  <input
+                    type="checkbox"
+                    checked={editingAcc.isPaid !== false}
+                    onChange={(e) => setEditingAcc({ ...editingAcc, isPaid: e.target.checked })}
+                    className="rounded bg-slate-900 border-slate-700 text-indigo-600"
+                  />
+                  <span>مسدد</span>
+                </label>
               </div>
 
-              <div>
-                <label className="block text-[11px] font-bold text-slate-300 mb-1">ملاحظات الاشتراك</label>
-                <textarea
-                  rows="2"
-                  value={editingAcc.notes || ''}
-                  onChange={(e) => setEditingAcc({ ...editingAcc, notes: e.target.value })}
-                  placeholder="ملاحظات الحساب أو التجديد..."
-                  className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-indigo-500"
-                ></textarea>
-              </div>
-
-              <div className="pt-3 border-t border-slate-800 flex justify-end gap-2">
+              <div className="pt-2.5 border-t border-slate-800 flex justify-end gap-2">
                 <button
                   type="button"
                   onClick={() => setEditingAcc(null)}
-                  className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-bold cursor-pointer"
+                  className="px-4 py-1.5 rounded-xl bg-slate-800 text-slate-300 text-xs font-bold cursor-pointer"
                 >
                   إلغاء
                 </button>
                 <button
                   type="submit"
                   disabled={isSaving}
-                  className="px-5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black shadow-md cursor-pointer disabled:opacity-50"
+                  className="px-5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black cursor-pointer disabled:opacity-50"
                 >
-                  {isSaving ? 'جارِ الحفظ...' : 'حفظ التعديل'}
+                  {isSaving ? '...' : 'حفظ'}
                 </button>
               </div>
             </form>
@@ -726,3 +1040,14 @@ export const PlanMembersModal = ({ isOpen, onClose, plan, onViewCustomer }) => {
     </div>
   );
 };
+
+function unpaidCountBadge(unpaidLen) {
+  if (unpaidLen > 0) {
+    return <span className="text-rose-400 font-bold">⚠️ {unpaidLen} غير مسدد</span>;
+  }
+  return (
+    <span className="text-emerald-400 font-bold flex items-center gap-0.5">
+      <CheckCircle2 className="w-3 h-3" /> الكل مسدد
+    </span>
+  );
+}

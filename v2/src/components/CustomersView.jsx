@@ -93,6 +93,7 @@ export const CustomersView = ({ initialSearch = '', onViewCustomer, onViewPlan, 
         ) : (
           filteredCustomers.map(cust => {
             const custSubs = accounts.filter(a => a.customerId === cust.id);
+            const custSeats = custSubs.reduce((sum, a) => sum + (parseInt(a.seatsCount) || 1), 0);
             const totalPaid = custSubs.reduce((sum, a) => sum + parseFloat(a.price || a.revenue || 0), 0);
 
             return (
@@ -136,9 +137,9 @@ export const CustomersView = ({ initialSearch = '', onViewCustomer, onViewPlan, 
                         handleOpenCustomer(cust);
                       }}
                       className="text-[10px] px-2.5 py-1 rounded-full font-bold bg-indigo-500/15 hover:bg-indigo-500/30 text-indigo-300 border border-indigo-500/30 shrink-0 font-sans flex items-center gap-1 cursor-pointer transition-all hover:scale-105 active:scale-95"
-                      title="عرض كافة اشتراكات هذا العميل"
+                      title={`${custSeats} مقاعد في ${custSubs.length} عقود اشتراك`}
                     >
-                      <span>{custSubs.length} اشتراك</span>
+                      <span>{custSeats !== custSubs.length ? `${custSeats} مقاعد (${custSubs.length})` : `${custSeats} مقعد`}</span>
                       <ChevronLeft className="w-3 h-3 text-indigo-400" />
                     </button>
                   </div>

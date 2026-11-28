@@ -20,7 +20,7 @@ import {
 } from 'lucide-react';
 import { useData } from '../context/DataContext';
 import { SearchableSelect } from './SearchableSelect';
-import { DURATION_PRESETS, getPlanSeatPrice } from '../services/financials';
+import { DURATION_PRESETS, getPlanSeatPrice, getPlanPriceLabel } from '../services/financials';
 
 export const CustomerSubscriptionsModal = ({ 
   isOpen, 
@@ -35,7 +35,8 @@ export const CustomerSubscriptionsModal = ({
     plans = [], 
     platforms = [], 
     getAccountStatus, 
-    saveAccount, 
+    saveAccount,
+    renewAccountWithHistory,
     deleteAccount 
   } = useData();
 
@@ -47,10 +48,11 @@ export const CustomerSubscriptionsModal = ({
   const planOptions = useMemo(() => {
     return plans.map(p => {
       const plat = platforms.find(pl => pl.id === p.platformId);
+      const priceLabel = getPlanPriceLabel(p);
       return {
         value: p.id,
         label: p.name || 'خطة بدون اسم',
-        sublabel: [plat?.name, p.priceMonthly ? `${p.priceMonthly} ج.م/شهر` : ''].filter(Boolean).join(' • '),
+        sublabel: [plat?.name, priceLabel].filter(Boolean).join(' • '),
         extra: plat?.name || ''
       };
     });
@@ -102,11 +104,20 @@ export const CustomerSubscriptionsModal = ({
       setIsSaving(true);
       try {
         const todayStr = new Date().toISOString().split('T')[0];
-        await saveAccount({
-          ...acc,
-          startDate: todayStr,
-          isPaid: true
-        });
+        if (renewAccountWithHistory) {
+          await renewAccountWithHistory(acc, {
+            newStartDate: todayStr,
+            newDurationDays: durationDays,
+            newAmount: currentPrice,
+            isPaid: true
+          });
+        } else {
+          await saveAccount({
+            ...acc,
+            startDate: todayStr,
+            isPaid: true
+          });
+        }
       } catch (err) {
         alert('خطأ أثناء التجديد: ' + err.message);
       } finally {
@@ -169,13 +180,13 @@ export const CustomerSubscriptionsModal = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-black/80 backdrop-blur-md animate-in select-none">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-black/90 animate-in select-none">
       <div 
         className="fixed inset-0 -z-10" 
         onClick={onClose} 
       />
 
-      <div className="w-full max-w-3xl bg-[#0b1120] border border-slate-800 rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
+      <div className="w-full max-w-3xl bg-[#0a0f1d] border border-slate-700/80 rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
         {/* Top Header */}
         <div className="p-5 border-b border-slate-800/80 bg-slate-900/60 flex items-start justify-between gap-4">
           <div className="flex items-center gap-3.5">

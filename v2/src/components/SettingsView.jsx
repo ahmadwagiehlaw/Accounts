@@ -48,6 +48,7 @@ export const SettingsView = () => {
   const [cleanupMessage, setCleanupMessage] = useState(null);
 
   // Platform Modal state
+  const [isPlatformModalOpen, setIsPlatformModalOpen] = useState(false);
   const [editingPlatform, setEditingPlatform] = useState(null);
   const [platformName, setPlatformName] = useState('');
   const [platformColor, setPlatformColor] = useState('#6366f1');
@@ -131,6 +132,7 @@ export const SettingsView = () => {
 
     setEditingPlatform(null);
     setPlatformName('');
+    setIsPlatformModalOpen(false);
   };
 
   // Add/Remove Job Title
@@ -339,6 +341,7 @@ export const SettingsView = () => {
                   setEditingPlatform(null);
                   setPlatformName('');
                   setPlatformColor('#6366f1');
+                  setIsPlatformModalOpen(true);
                 }}
                 className="px-4 py-2 bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white rounded-xl text-xs md:text-sm font-black flex items-center gap-1.5 shadow-md cursor-pointer"
               >
@@ -402,6 +405,7 @@ export const SettingsView = () => {
                         setEditingPlatform(plat);
                         setPlatformName(plat.name);
                         setPlatformColor(plat.color || '#6366f1');
+                        setIsPlatformModalOpen(true);
                       }}
                       className="p-2 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800 transition-colors cursor-pointer"
                       title="تعديل المنصة"
@@ -427,15 +431,16 @@ export const SettingsView = () => {
           </div>
 
           {/* Edit/Create Platform Modal */}
-          {(editingPlatform !== null || platformName !== '') && (
-            <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md select-none">
-              <div className="w-full max-w-md glass-panel-heavy rounded-3xl p-6 border border-white/10 space-y-4 shadow-2xl">
+          {isPlatformModalOpen && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/90 select-none">
+              <div className="w-full max-w-md bg-[#0a0f1d] rounded-3xl p-6 border border-slate-700/80 space-y-4 shadow-2xl">
                 <div className="flex items-center justify-between pb-3 border-b border-slate-800">
                   <h3 className="text-sm font-black text-white">
                     {editingPlatform ? 'تعديل المنصة' : 'إضافة منصة جديدة'}
                   </h3>
                   <button
                     onClick={() => {
+                      setIsPlatformModalOpen(false);
                       setEditingPlatform(null);
                       setPlatformName('');
                     }}
@@ -486,10 +491,11 @@ export const SettingsView = () => {
                     <button
                       type="button"
                       onClick={() => {
+                        setIsPlatformModalOpen(false);
                         setEditingPlatform(null);
                         setPlatformName('');
                       }}
-                      className="px-4 py-2 rounded-xl bg-slate-800 text-slate-300 text-xs font-bold"
+                      className="px-4 py-2 rounded-xl bg-slate-800 text-slate-300 text-xs font-bold cursor-pointer"
                     >
                       إلغاء
                     </button>

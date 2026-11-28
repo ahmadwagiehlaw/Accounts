@@ -17,7 +17,7 @@ import {
 } from 'lucide-react';
 import { useData } from '../context/DataContext';
 import { SearchableSelect } from './SearchableSelect';
-import { DURATION_PRESETS, getPlanSeatPrice, getPlanExpiryInfo } from '../services/financials';
+import { DURATION_PRESETS, getPlanSeatPrice, getPlanExpiryInfo, getPlanPriceLabel } from '../services/financials';
 
 export const SubscriptionsView = ({ 
   pendingAdd = false, 
@@ -64,18 +64,29 @@ export const SubscriptionsView = ({
     }));
   }, [customers]);
 
-  // Searchable plan options
+  // Searchable plan options with Master Email & Seat Capacity reference
   const planOptions = useMemo(() => {
-    return plans.map(p => {
-      const plat = platforms.find(pl => pl.id === p.platformId);
-      return {
-        value: p.id,
-        label: p.name || 'خطة بدون اسم',
-        sublabel: [plat?.name, p.priceMonthly ? `${p.priceMonthly} ج.م/شهر` : ''].filter(Boolean).join(' • '),
-        extra: plat?.name || ''
-      };
-    });
-  }, [plans, platforms]);
+    return plans
+      .filter(p => !p.isArchived && p.status !== 'archived')
+      .map(p => {
+        const plat = platforms.find(pl => pl.id === p.platformId);
+        const usedSeats = accounts
+          .filter(a => a.servicePlanId === p.id && getAccountStatus(a).status !== 'expired')
+          .reduce((s, a) => s + (parseInt(a.seatsCount) || 1), 0);
+        const maxSeats = parseInt(p.maxMembers || 5);
+        return {
+          value: p.id,
+          label: p.name || 'خطة بدون اسم',
+          sublabel: [
+            plat?.name,
+            p.email || null,
+            `${usedSeats}/${maxSeats} مقاعد`,
+            getPlanPriceLabel(p)
+          ].filter(Boolean).join(' • '),
+          extra: [plat?.name, p.email].filter(Boolean).join(' ')
+        };
+      });
+  }, [plans, platforms, accounts, getAccountStatus]);
 
   const filteredAccounts = accounts.filter(acc => {
     const cust = customers.find(c => c.id === acc.customerId);
@@ -190,16 +201,31 @@ export const SubscriptionsView = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pendingAdd, onOpenQuickCreate]);
 
+  const seatStats = useMemo(() => {
+    let allSeats = 0;
+    let activeSeats = 0;
+    let expiredSeats = 0;
+    let unpaidSeats = 0;
+    accounts.forEach(a => {
+      const s = parseInt(a.seatsCount) || 1;
+      allSeats += s;
+      if (getAccountStatus(a).status === 'expired') expiredSeats += s;
+      else activeSeats += s;
+      if (a.isPaid === false) unpaidSeats += s;
+    });
+    return { allSeats, activeSeats, expiredSeats, unpaidSeats };
+  }, [accounts, getAccountStatus]);
+
   return (
     <div className="space-y-4">
       {/* Segmented Filter & Search */}
       <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2">
         <div className="flex items-center p-0.5 bg-slate-900 rounded-xl border border-slate-800 text-xs font-bold overflow-x-auto">
           {[
-            { id: 'all', label: `الكل (${accounts.length})` },
-            { id: 'active', label: '🟢 نشط' },
-            { id: 'expired', label: '🔴 منتهي' },
-            { id: 'unpaid', label: '⚠️ غير مسدد' }
+            { id: 'all', label: `الكل: ${seatStats.allSeats} مقعد (${accounts.length})` },
+            { id: 'active', label: `🟢 نشط (${seatStats.activeSeats})` },
+            { id: 'expired', label: `🔴 منتهي (${seatStats.expiredSeats})` },
+            { id: 'unpaid', label: `⚠️ غير مسدد (${seatStats.unpaidSeats})` }
           ].map(tab => (
             <button
               key={tab.id}
@@ -413,21 +439,32 @@ export const SubscriptionsView = ({
               </div>
 
               <div>
-                <label className="block text-[11px] font-bold text-slate-300 mb-1">الخطة / الخدمة *</label>
+                <label className="block text-[11px] font-bold text-slate-300 mb-1">الخطة / الأكونت *</label>
                 <SearchableSelect
                   options={planOptions}
                   value={editingAcc.servicePlanId}
                   onChange={(val) => {
                     const selPlan = plans.find(p => p.id === val);
-                    setEditingAcc({ 
-                      ...editingAcc, 
-                      servicePlanId: val,
-                      price: selPlan?.priceMonthly || editingAcc.price
-                    });
+                    // Preserve existing subscriber price when transferring an existing contract to another account!
+                    if (editingAcc.id) {
+                      setEditingAcc({
+                        ...editingAcc,
+                        servicePlanId: val
+                      });
+                    } else {
+                      const unitPrice = getPlanSeatPrice(selPlan, editingAcc.durationPreset || 'yearly');
+                      const seats = parseInt(editingAcc.seatsCount) || 1;
+                      setEditingAcc({
+                        ...editingAcc,
+                        servicePlanId: val,
+                        price: unitPrice ? unitPrice * seats : editingAcc.price,
+                        revenue: unitPrice ? unitPrice * seats : editingAcc.revenue
+                      });
+                    }
                   }}
-                  placeholder="اختر أو ابحث عن الخطة..."
-                  searchPlaceholder="ابحث باسم الخطة أو المنصة..."
-                  emptyMessage="لا توجد خطة مطابقة"
+                  placeholder="اختر أو ابحث عن الأكونت أو الإيميل..."
+                  searchPlaceholder="ابحث باسم الأكونت أو الإيميل أو المنصة..."
+                  emptyMessage="لا يوجد أكونت مطابق"
                   required
                 />
               </div>
@@ -575,46 +612,20 @@ export const SubscriptionsView = ({
                 </div>
               </div>
 
-              {/* Warning if subscriber contract exceeds plan expiration */}
+              {/* Capacity warning if target account is full */}
               {(() => {
                 const selPlan = plans.find(p => p.id === editingAcc.servicePlanId);
-                const planExpiry = getPlanExpiryInfo(selPlan);
-                if (!editingAcc.startDate || !planExpiry.hasDates || !planExpiry.expiryDate) return null;
-                const subStart = new Date(editingAcc.startDate);
-                if (isNaN(subStart.getTime())) return null;
-                const subEnd = new Date(subStart);
-                subEnd.setDate(subEnd.getDate() + parseInt(editingAcc.durationDays || 30));
-                const planEnd = new Date(planExpiry.expiryDate);
-
-                if (subEnd > planEnd) {
-                  const overDays = Math.ceil((subEnd.getTime() - planEnd.getTime()) / 86400000);
-                  const remainingDaysInPlan = Math.max(1, Math.ceil((planEnd.getTime() - subStart.getTime()) / 86400000));
-
+                if (!selPlan) return null;
+                const usedSeats = accounts
+                  .filter(a => a.servicePlanId === selPlan.id && a.id !== editingAcc.id && getAccountStatus(a).status !== 'expired')
+                  .reduce((s, a) => s + (parseInt(a.seatsCount) || 1), 0);
+                const maxCap = parseInt(selPlan.maxMembers || 5);
+                const reqSeats = parseInt(editingAcc.seatsCount) || 1;
+                if (usedSeats + reqSeats > maxCap) {
                   return (
-                    <div className="p-3 rounded-2xl bg-amber-500/15 border border-amber-500/30 text-amber-200 text-xs space-y-2 font-cairo">
-                      <div className="flex items-start gap-2">
-                        <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
-                        <div>
-                          <div className="font-bold">تنبيه: عقد المشترك يتجاوز مدة الخطة لدى المزود!</div>
-                          <div className="text-[11px] text-slate-300 font-sans mt-0.5">
-                            ينتهي اشتراك المشترك في <span className="text-white font-bold">{subEnd.toISOString().split('T')[0]}</span>، بينما تنتهي خطتك لدى المزود في <span className="text-white font-bold">{planExpiry.expiryDate}</span> (تجاوز بـ {overDays} يوم).
-                          </div>
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setEditingAcc(prev => ({
-                            ...prev,
-                            durationDays: remainingDaysInPlan,
-                            durationPreset: 'custom'
-                          }));
-                        }}
-                        className="w-full py-1.5 px-3 rounded-xl bg-amber-600/30 hover:bg-amber-600/40 border border-amber-500/40 text-amber-100 font-bold text-[11px] flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
-                      >
-                        <Check className="w-3.5 h-3.5 text-amber-400" />
-                        <span>قص مدة المشترك لتنتهي بدقة مع نهاية الخطة ({remainingDaysInPlan} يوم)</span>
-                      </button>
+                    <div className="p-2.5 rounded-2xl bg-amber-500/15 border border-amber-500/30 text-amber-200 text-xs flex items-center gap-2">
+                      <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
+                      <span>تنبيه السعة: الأكونت المختار به {usedSeats}/{maxCap} مقاعد نشطة.</span>
                     </div>
                   );
                 }
